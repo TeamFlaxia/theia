@@ -1,0 +1,39 @@
+{
+  "name": "@flaxia/theia",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Theia — a chat service for Flaxia Crowd's distributed diffusion language models.",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3100",
+    "build": "svelte-kit sync && vite build",
+    "preview": "vite preview --port 3100",
+    "typecheck": "svelte-kit sync && tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "node --test --experimental-strip-types --test-concurrency=1 \"tests/**/*.test.ts\"",
+    "dev:api": "wrangler pages dev dist --port 8788",
+    "deploy": "npm run build && wrangler pages deploy dist --project-name theia",
+    "serve:node": "node --experimental-strip-types server/node.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@cloudflare/workers-types": "^5.20261016.1",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.4.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.5",
+    "svelte": "^5.58.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.2",
+    "wrangler": "^4.151.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

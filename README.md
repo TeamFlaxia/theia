@@ -1,0 +1,188 @@
+# Theia
+
+**Flaxia Crowd の分散拡散言語モデルによるチャットサービス。**
+
+Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノードで非同期に走らせ、
+各ノードが返すトークン分布を confidence と鮮度で重み付けしてマージするチャット
+サービスです。Self-Repulsion の count penalty を含むマージ規則を実装し、参加
+ノードと denoise の進捗を UI で可視化します。
+
+> **現在の状態**: UI・ストリーミング・マージの可視化・Crowd 接続アダプタまで
+> 実装済み。実 dLLM ノード（`theia-inference` workload）は未接続のため、既定で
+> は決定論的な **demo engine** が応答します。Crowd に接続できない場合も demo に
+> フォールバックし、その事実を `meta.notice` と UI バッジに明示します。
+
+---
+
+## 特徴
+
+- **ChatGPT に近い UI** — 左サイドバー、ストリーミング、コンポーザー、Swarm パネル。
+- **青 × 白の紙面** — フラクタルノイズ SVG を multiply で重ねた紙の質感。
+- **Self-Repulsion マージ** — confidence 重み付き確率平均＋ count penalty。PoE /
+  logit 平均 / 確率平均も選択可能。
+- **ベンダーロックインなし** — core と HTTP ハンドラは Web 標準のみ。Cloudflare
+  Pages Functions は薄いアダプタで、Node でも静的ホスト＋任意の fetch ランタイム
+  でも動く。詳細は [docs/vendor-neutrality.md](docs/vendor-neutrality.md)。
+- **会話はローカル永続化** — `localStorage`（サーバーに送らない）。
+
+---
+
+## クイックスタート
+
+```bash
+npm install
+npm run dev          # http://localhost:3100 （/api も同時に起動）
+```
+
+`npm run dev` は Vite のミドルウェアで portable handler を直接呼ぶため、
+`wrangler` を必要としません。
+
+### テスト / ビルド
+
+```bash
+npm test             # merge / handler / demo / parser
+npm run typecheck
+npm run build        # dist/ に静的 SPA
+npm run preview
+```
+
+### Cloudflare Pages
+
+```bash
+npm run build
+npx wrangler pages deploy dist --project-name theia
+```
+
+`functions/api/[[path]].ts` が `/api/*` を portable handler に委譲します。
+
+### Cloudflare 以外（参照実装）
+
+```bash
+npm run build
+npm run serve:node   # http://localhost:3100 （dist + /api を同一プロセスで配信）
+```
+
+`server/node.ts` は `node:http` だけで dist と `/api` を配信します。Cloudflare
+固有のコードは `functions/api/[[path]].ts` だけです。
+
+---
+
+## 環境変数
+
+| 変数                     | 既定              | 説明                                |
+| ------------------------ | ----------------- | ----------------------------------- |
+| `THEIA_INFERENCE_MODE`   | `demo`            | `demo` または `crowd`               |
+| `THEIA_MODEL`            | `theia-demo-2b`   | UI に表示するモデル名               |
+| `THEIA_DEMO_DELAY_MS`    | `18`              | demo のトークン間隔（テストでは 0） |
+| `CROWD_ORCHESTRATOR_URL` | —                 | Crowd orchestrator のルート         |
+| `CROWD_API_KEY`          | —                 | Crowd の API キー（secret）         |
+| `THEIA_CROWD_WORKLOAD`   | `theia-inference` | 投入する workload 名                |
+
+`.env.example` を参照。Cloudflare では secret を使う:
+
+```bash
+npx wrangler pages secret put CROWD_API_KEY --project-name theia
+```
+
+---
+
+## API
+
+### `GET /api/health`
+
+```json
+{
+  "ok": true,
+  "service": "theia",
+  "version": "0.1.0",
+  "mode": "demo",
+  "inference": "demo",
+  "model": "theia-demo-2b"
+}
+```
+
+### `POST /api/chat`
+
+`text/event-stream` で `StreamEvent` を返します。
+
+```ts
+type StreamEvent =
+  | { type: 'meta'; meta: SwarmMeta }
+  | { type: 'token'; token: string }
+  | { type: 'done'; usage?: { steps: number; tokens: number } }
+  | { type: 'error'; message: string };
+```
+
+詳細は [docs/api.md](docs/api.md)。
+
+---
+
+## アーキテクチャ
+
+```
+functions/api/[[path]].ts   Cloudflare アダプタ（唯一の CF 依存）
+          │
+          ▼
+src/lib/server/handler.ts   portable Request → Response
+          │
+          ▼
+src/lib/server/compose.ts   環境変数 → アダプタ合成
+          │
+   ┌──────┴────────┐
+   ▼               ▼
+CrowdInference   DemoInference / FallbackInference
+   │               │
+   └──────┬────────┘
+          ▼
+src/lib/core/               merge.ts / demo.ts / types.ts（純関数）
+```
+
+- `src/lib/core/` — プラットフォーム非依存。マージ数学とデモ生成。
+- `src/lib/ports/` — `InferencePort` などの境界。
+- `src/lib/adapters/` — Crowd / demo / fallback。fetch だけを使う。
+- `src/lib/server/` — portable handler と composition root。
+- `src/lib/chat/` — クライアント状態・SSE パーサ・会話ストア。
+- `src/lib/components/` — UI。
+
+---
+
+## Crowd 接続（次の段階）
+
+`CrowdInference` は `@flaxia/sdk` と同じ契約で `POST /crowd/tasks` に投入し、
+`GET /crowd/tasks/:id` をポーリングします。
+
+```jsonc
+// POST /crowd/tasks
+{
+  "workload": "theia-inference",
+  "payload": {
+    "messages": [{ "role": "user", "content": "..." }],
+    "model": "qwen-dlm-4b",
+    "maxSteps": 128
+  },
+  "timeoutMs": 120000,
+  "priority": 2
+}
+```
+
+`theia-inference` workload は Flaxia Crowd 側で未実装のため、現状は submit が
+失敗し demo にフォールバックします。真のトークンストリーミング（WebSocket
+subscribe）は workload 実装と同時に差し替えます。
+
+---
+
+## 研究コンテキスト
+
+- Self-Repulsive Sampling for Diffusion Language Models (arXiv:2609.39560)
+- PoE-Bridge (arXiv:2606.08048)
+- dLLM: Simple Diffusion Language Modeling (arXiv:2602.22661)
+
+モデル選定はライセンス安全性を優先し、QwenDLM-4B（Apache-2.0）を本命、
+Nemotron-Labs-Diffusion-3B を代替、Qwen3-0.6B-bd3lm をアルゴリズム検証用と
+しています。
+
+---
+
+## ライセンス
+
+AGPL-3.0。詳細は [LICENSE](LICENSE)。

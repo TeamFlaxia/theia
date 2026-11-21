@@ -1,0 +1,13 @@
+name = "theia"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+# The API itself is a thin Pages Functions adapter over a portable handler.
+# Only /api/* is Cloudflare-specific; see server/node.ts for the non-CF host.
+[vars]
+THEIA_INFERENCE_MODE = "demo"
+THEIA_MODEL = "theia-demo-2b"
+
+# Secrets (set with `wrangler pages secret put <NAME> --project-name theia`):
+#   CROWD_API_KEY
+#   CROWD_ORCHESTRATOR_URL (if not supplied here)

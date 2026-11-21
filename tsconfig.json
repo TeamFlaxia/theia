@@ -1,0 +1,24 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["$app/types", "@cloudflare/workers-types", "node"],
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src/**/*", "functions/**/*", "server/**/*", "tests/**/*", "vite.config.ts"],
+  "exclude": ["node_modules", "dist", ".svelte-kit"]
+}
