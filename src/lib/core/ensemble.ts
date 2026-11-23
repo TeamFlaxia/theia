@@ -22,7 +22,12 @@ import {
   snapshot,
   spanAt,
 } from './canvas.ts';
-import { calibratedWeight, type ReliabilityState, recordOutcome } from './confidence.ts';
+import {
+  calibratedWeight,
+  cloneReliability,
+  type ReliabilityState,
+  recordOutcome,
+} from './confidence.ts';
 import {
   DEFAULT_GATE,
   DEFAULT_STOP,
@@ -34,7 +39,7 @@ import {
   shouldStop,
 } from './convergence.ts';
 import { parseDelta } from './delta.ts';
-import type { TheiaDelta, TheiaSpan } from './types.ts';
+import type { TheiaCanvas, TheiaDelta, TheiaSpan } from './types.ts';
 
 export interface EnsembleConfig extends GateConfig, StopConfig {
   /** Per-round evidence decay. 0..1. */
@@ -73,6 +78,12 @@ export interface RoundStats {
   applied: number;
   rejectedStale: number;
   rejectedInvalid: number;
+  /** Deltas targeting a committed span while revisions are disabled. */
+  rejectedLocked: number;
+  /** Deltas from an expert the host did not dispatch. */
+  rejectedExpert: number;
+  /** Well-formed deltas whose calibrated weight was zero. */
+  skippedZeroWeight: number;
   duplicate: number;
   commits: number;
   revisions: number;
@@ -89,6 +100,15 @@ export interface RoundStats {
 export interface ReduceOptions {
   config?: Partial<EnsembleConfig>;
   round?: number;
+  /**
+   * Experts the host actually dispatched this round. A node can self-report any
+   * `expert` string, so the host must pass this set to make `minSupport` real.
+   */
+  allowedExperts?: readonly string[];
+  /** Host-stamped round; rejects a node that claims a different freshness. */
+  expectedRound?: number;
+  /** Host-stamped canvas version; rejects a node that did not see it. */
+  expectedBaseVersion?: number;
 }
 
 export interface ReduceResult {
@@ -108,7 +128,7 @@ export function createEnsemble(
 ): EnsembleState {
   return {
     canvas: createCanvas(text, spans),
-    reliability: options.reliability ?? {},
+    reliability: cloneReliability(options.reliability ?? {}),
     seenDeltaIds: new Set(),
     round: options.round ?? 0,
     noCommitStreak: 0,
@@ -131,6 +151,21 @@ function claimedBaseVersion(value: unknown): number | null {
   return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : null;
 }
 
+/** True when every op targets a span that is already committed. */
+function targetsOnlyClosedSpans(value: unknown, canvas: TheiaCanvas): boolean {
+  if (!isRecord(value) || !Array.isArray(value.ops) || value.ops.length === 0) return false;
+  for (const op of value.ops) {
+    if (!isRecord(op) || !Array.isArray(op.span) || op.span.length !== 2) return false;
+    const [start, end] = op.span;
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return false;
+    const span = canvas.spans.find(
+      (candidate) => candidate.start === start && candidate.end === end,
+    );
+    if (!span || span.open) return false;
+  }
+  return true;
+}
+
 /**
  * Apply one round of deltas.
  *
@@ -151,16 +186,18 @@ export function reduceRound(
   decayEvidence(canvas, config.decay);
   // The reducer is replayed for idempotency, so reliability must not be mutated
   // through the caller's state.
-  const reliability: ReliabilityState = Object.fromEntries(
-    Object.entries(state.reliability).map(([expert, entry]) => [expert, { ...entry }]),
-  );
+  const reliability: ReliabilityState = cloneReliability(state.reliability);
+  const allowedExperts = options.allowedExperts ? new Set(options.allowedExperts) : null;
 
   const stats: RoundStats = {
     round,
-    received: Array.isArray(deltas) ? deltas.length : 0,
+    received: 0,
     applied: 0,
     rejectedStale: 0,
     rejectedInvalid: 0,
+    rejectedLocked: 0,
+    rejectedExpert: 0,
+    skippedZeroWeight: 0,
     duplicate: 0,
     commits: 0,
     revisions: 0,
@@ -173,10 +210,18 @@ export function reduceRound(
     stopped: null,
   };
 
-  const accepted: TheiaDelta[] = [];
+  const accepted: Array<{ delta: TheiaDelta; weight: number }> = [];
   const seen = new Set(state.seenDeltaIds);
+  const list = Array.isArray(deltas) ? deltas : [];
+  stats.received = list.length;
 
-  for (const raw of deltas) {
+  for (const raw of list) {
+    // Duplicate ids win over the stale check so redelivery stays visible in the
+    // idempotency metric even after a commit bumped the canvas version.
+    if (isRecord(raw) && typeof raw.id === 'string' && seen.has(raw.id)) {
+      stats.duplicate += 1;
+      continue;
+    }
     const claimed = claimedBaseVersion(raw);
     if (claimed !== null && claimed !== baseSnapshot.version) {
       stats.rejectedStale += 1;
@@ -186,34 +231,73 @@ export function reduceRound(
     try {
       delta = parseDelta(raw, baseSnapshot, { allowRevisions: config.allowRevisions });
     } catch {
-      stats.rejectedInvalid += 1;
+      if (!config.allowRevisions && targetsOnlyClosedSpans(raw, baseSnapshot)) {
+        stats.rejectedLocked += 1;
+      } else {
+        stats.rejectedInvalid += 1;
+      }
       continue;
     }
-    if (seen.has(delta.id)) {
-      stats.duplicate += 1;
+    if (allowedExperts && !allowedExperts.has(delta.expert)) {
+      stats.rejectedExpert += 1;
       continue;
     }
-    seen.add(delta.id);
-    accepted.push(delta);
-  }
-
-  for (const delta of accepted) {
+    if (options.expectedRound !== undefined && delta.round !== options.expectedRound) {
+      stats.rejectedStale += 1;
+      continue;
+    }
+    if (
+      options.expectedBaseVersion !== undefined &&
+      delta.baseVersion !== options.expectedBaseVersion
+    ) {
+      stats.rejectedStale += 1;
+      continue;
+    }
     const weight = calibratedWeight(delta, {
       round,
       decay: config.decay,
       maxWeight: config.maxWeight,
       reliability,
     });
-    if (weight <= 0) continue;
-    let applied = false;
+    if (weight <= 0) {
+      stats.skippedZeroWeight += 1;
+      continue;
+    }
+    seen.add(delta.id);
+    accepted.push({ delta, weight });
+  }
+
+  // One expert may send several deltas for the same span in a round. Keep only
+  // its strongest candidate so a node cannot multiply weight through repeated
+  // ids; the host additionally stamps `allowedExperts` to make a quorum real.
+  const best = new Map<string, { weight: number; text: string; expert: string; deltaId: string }>();
+  for (const { delta, weight } of accepted) {
     for (const op of delta.ops) {
       const span = spanAt(canvas, op.span[0], op.span[1]);
       if (!span || (!span.open && !config.allowRevisions)) continue;
-      addEvidence(canvas, span, op.text, weight, delta.expert, round);
-      applied = true;
+      const key = `${delta.expert}\u0000${op.span[0]}:${op.span[1]}`;
+      const previous = best.get(key);
+      if (!previous || weight > previous.weight) {
+        best.set(key, {
+          weight,
+          text: op.text,
+          expert: delta.expert,
+          deltaId: delta.id,
+        });
+      }
     }
-    if (applied) stats.applied += 1;
   }
+  const contributors = new Set<string>();
+  for (const [key, entry] of best) {
+    const separator = key.indexOf('\u0000');
+    const spanKey = key.slice(separator + 1);
+    const [start, end] = spanKey.split(':').map(Number);
+    const span = spanAt(canvas, start, end);
+    if (!span || !Number.isInteger(start) || !Number.isInteger(end)) continue;
+    addEvidence(canvas, span, entry.text, entry.weight, entry.expert, round);
+    contributors.add(entry.deltaId);
+  }
+  stats.applied = contributors.size;
 
   const decisions: CommitDecision[] = [];
   for (const span of canvas.spans) {
@@ -249,7 +333,15 @@ export function reduceRound(
   stats.agreement = agreement(nextCanvas);
 
   const noCommitStreak = decisions.length > 0 ? 0 : state.noCommitStreak + 1;
-  stats.stopped = shouldStop({ round, openSpans: stats.openSpans, noCommitStreak }, config);
+  stats.stopped = shouldStop(
+    {
+      round,
+      openSpans: stats.openSpans,
+      noCommitStreak,
+      allowRevisions: config.allowRevisions,
+    },
+    config,
+  );
 
   const commits: CommitRecord[] = decisions.map((decision) => ({
     spanId: decision.span.id,
@@ -275,13 +367,15 @@ export function isStopped(
   state: EnsembleState,
   config?: Partial<EnsembleConfig>,
 ): StopReason | null {
+  const resolved = resolveConfig(config);
   return shouldStop(
     {
       round: state.round,
       openSpans: openSpanCount(state.canvas),
       noCommitStreak: state.noCommitStreak,
+      allowRevisions: resolved.allowRevisions,
     },
-    resolveConfig(config),
+    resolved,
   );
 }
 

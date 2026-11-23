@@ -63,6 +63,9 @@ export function decideSpan(span: SpanState, round: number, config: GateConfig): 
     support,
   };
   if (!candidate) return { commit: false, reason: 'no-evidence', ...base };
+  // A converged span is "unchanged" even when revisions are enabled; reporting
+  // budget/cooldown here would hide that nothing is being revised.
+  if (candidate.text === span.committed) return { commit: false, reason: 'unchanged', ...base };
   if (!span.open) {
     if (!config.allowRevisions) return { commit: false, reason: 'locked', ...base };
     if (span.revisionCount >= config.revisionBudget) {
@@ -72,7 +75,6 @@ export function decideSpan(span: SpanState, round: number, config: GateConfig): 
       return { commit: false, reason: 'cooldown', ...base };
     }
   }
-  if (candidate.text === span.committed) return { commit: false, reason: 'unchanged', ...base };
   if (support < config.minSupport) return { commit: false, reason: 'support', ...base };
   if (round - candidate.firstRound + 1 < config.minRounds) {
     return { commit: false, reason: 'persistence', ...base };
@@ -99,10 +101,15 @@ export interface StopInput {
   round: number;
   openSpans: number;
   noCommitStreak: number;
+  /**
+   * With revisions enabled, a covered canvas is not final: the host may still
+   * spend its revision budget. Stop on patience/max rounds instead.
+   */
+  allowRevisions?: boolean;
 }
 
 export function shouldStop(input: StopInput, config: StopConfig): StopReason | null {
-  if (input.openSpans === 0) return 'complete';
+  if (input.openSpans === 0 && input.allowRevisions !== true) return 'complete';
   if (input.noCommitStreak >= config.patience) return 'stalled';
   if (input.round >= config.maxRounds) return 'max-rounds';
   return null;
