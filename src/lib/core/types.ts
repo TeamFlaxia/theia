@@ -64,6 +64,63 @@ export interface SwarmMeta {
   notice?: string;
 }
 
+// --- Delta canvas (distributed ensemble) ---
+//
+// Mirrors the `theia-inference` types in `@flaxia/sdk` (`packages/sdk/src/types.ts`).
+// Theia keeps its own copy because the chat service is vendor-neutral and does
+// not import the SDK at runtime; keep the two definitions in sync.
+//
+// Theia's canvas is text plus a set of span slots. Each expert proposes
+// `replace` edits for open spans together with a confidence; the host
+// accumulates those proposals as evidence and commits them with a deterministic
+// projection. Keeping the canvas in text space (rather than token ids) is what
+// lets same-tokenizer LoRA experts merge today and byte-level experts later.
+
+export interface TheiaSpan {
+  id: string;
+  /** UTF-16 offsets, `[start, end)` into `TheiaCanvas.text`. */
+  start: number;
+  end: number;
+}
+
+/** A span in a canvas snapshot, including whether it is still open. */
+export interface TheiaCanvasSpan extends TheiaSpan {
+  open: boolean;
+}
+
+export interface TheiaCanvas {
+  version: number;
+  text: string;
+  /**
+   * Every span slot. Open slots are unmasked positions; committed slots may
+   * still be revised when the host enables revisions.
+   */
+  spans: TheiaCanvasSpan[];
+}
+
+export type TheiaEditOp = {
+  kind: 'replace';
+  /** Must exactly match one of the canvas' open spans. */
+  span: [number, number];
+  text: string;
+  /** Optional per-token probabilities used to calibrate confidence. */
+  tokenProbs?: number[];
+};
+
+export interface TheiaDelta {
+  /** Idempotency key; re-delivery of the same id is ignored. */
+  id: string;
+  expert: string;
+  /** Canvas version this proposal was computed from. */
+  baseVersion: number;
+  round: number;
+  ops: TheiaEditOp[];
+  /** Self-reported confidence in `[0, 1]`. */
+  confidence: number;
+  entropy?: number;
+  ageRounds?: number;
+}
+
 export type StreamEvent =
   | { type: 'meta'; meta: SwarmMeta }
   | { type: 'token'; token: string }
