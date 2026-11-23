@@ -70,9 +70,7 @@ describe('canvas', () => {
   });
 
   it('rejects oversized span ids', () => {
-    assert.throws(() =>
-      createCanvas('x'.repeat(65), [{ id: 's'.repeat(65), start: 0, end: 65 }]),
-    );
+    assert.throws(() => createCanvas('x'.repeat(65), [{ id: 's'.repeat(65), start: 0, end: 65 }]));
   });
 
   it('rejects overlapping or out-of-bounds spans', () => {
@@ -569,6 +567,76 @@ describe('ensemble hardening', () => {
       state = reduceRound(state, [], { config: config({ decay: 0.5, patience: 1000 }) }).state;
     }
     assert.ok(agreement(state.canvas) > 0);
+  });
+
+  it('aggregates one expert deterministically across two texts', () => {
+    const apple = delta({
+      id: 'a',
+      expert: 'code',
+      confidence: 1,
+      ops: [{ kind: 'replace', span: [0, 4], text: 'apple' }],
+    });
+    const banana = delta({
+      id: 'b',
+      expert: 'code',
+      confidence: 1,
+      ops: [{ kind: 'replace', span: [0, 4], text: 'banana' }],
+    });
+    const options = { config: config({ margin: 0 }) };
+    const forward = reduceRound(createEnsemble(TEXT, SPANS), [apple, banana], options);
+    const reverse = reduceRound(createEnsemble(TEXT, SPANS), [banana, apple], options);
+    assert.equal(forward.state.canvas.text, reverse.state.canvas.text);
+    assert.match(forward.state.canvas.text, /^apple /);
+    assert.equal(forward.stats.applied, 1);
+    assert.equal(forward.stats.superseded, 1);
+  });
+
+  it('classifies a malformed delta as invalid even when the span is closed', () => {
+    const first = reduceRound(
+      createEnsemble(TEXT, SPANS),
+      [delta({ id: 'a', ops: [{ kind: 'replace', span: [0, 4], text: 'alpha' }] })],
+      { config: config() },
+    );
+    const span = first.state.canvas.spans[0];
+    const bad = reduceRound(
+      first.state,
+      [
+        delta({
+          id: 'bad',
+          confidence: 3,
+          baseVersion: first.state.canvas.version,
+          round: 2,
+          ops: [{ kind: 'replace', span: [span.start, span.end], text: 'beta' }],
+        }),
+      ],
+      { config: config() },
+    );
+    assert.equal(bad.stats.rejectedInvalid, 1);
+    assert.equal(bad.stats.rejectedLocked, 0);
+  });
+
+  it('refuses a commit that grows the canvas past its cap', () => {
+    const text = 'x'.repeat(63_990) + '____';
+    const state = createEnsemble(text, [{ id: 'a', start: 63_990, end: 63_994 }]);
+    assert.throws(() =>
+      reduceRound(
+        state,
+        [
+          delta({
+            id: 'a',
+            ops: [{ kind: 'replace', span: [63_990, 63_994], text: 'y'.repeat(512) }],
+          }),
+        ],
+        { config: config() },
+      ),
+    );
+  });
+
+  it('completes an empty canvas even when revisions are enabled', () => {
+    const result = reduceRound(createEnsemble('', []), [], {
+      config: config({ allowRevisions: true }),
+    });
+    assert.equal(result.stats.stopped, 'complete');
   });
 
   it('bounds canvas text and spans', () => {
