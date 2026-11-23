@@ -42,6 +42,8 @@ export interface CanvasState {
 export const MAX_CANVAS_CHARS = 64_000;
 /** Mirrors MAX_THEIA_SPANS in the Crowd SDK. */
 export const MAX_CANVAS_SPANS = 512;
+/** Mirrors the SDK's span-id bound. */
+export const MAX_SPAN_ID_CHARS = 64;
 
 export class CanvasError extends Error {
   constructor(message: string) {
@@ -54,8 +56,9 @@ function assertSpans(text: string, spans: readonly TheiaSpan[]): void {
   const ids = new Set<string>();
   let cursor = 0;
   for (const span of spans) {
-    if (!span.id || ids.has(span.id))
-      throw new CanvasError(`duplicate or empty span id: ${span.id}`);
+    if (!span.id || span.id.length > MAX_SPAN_ID_CHARS || ids.has(span.id)) {
+      throw new CanvasError(`empty, duplicate, or oversized span id: ${span.id}`);
+    }
     ids.add(span.id);
     if (!Number.isInteger(span.start) || !Number.isInteger(span.end)) {
       throw new CanvasError(`span ${span.id} has non-integer offsets`);

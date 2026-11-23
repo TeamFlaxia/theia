@@ -69,6 +69,12 @@ describe('canvas', () => {
     );
   });
 
+  it('rejects oversized span ids', () => {
+    assert.throws(() =>
+      createCanvas('x'.repeat(65), [{ id: 's'.repeat(65), start: 0, end: 65 }]),
+    );
+  });
+
   it('rejects overlapping or out-of-bounds spans', () => {
     assert.throws(() =>
       createCanvas(TEXT, [
