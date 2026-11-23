@@ -38,8 +38,8 @@ import {
   type StopReason,
   shouldStop,
 } from './convergence.ts';
-import { parseDelta } from './delta.ts';
-import type { TheiaCanvas, TheiaDelta, TheiaSpan } from './types.ts';
+import { DeltaLockError, parseDelta } from './delta.ts';
+import type { TheiaDelta, TheiaSpan } from './types.ts';
 
 export interface EnsembleConfig extends GateConfig, StopConfig {
   /** Per-round evidence decay. 0..1. */
@@ -84,6 +84,8 @@ export interface RoundStats {
   rejectedExpert: number;
   /** Well-formed deltas whose calibrated weight was zero. */
   skippedZeroWeight: number;
+  /** Deltas accepted but fully superseded by another delta in this round. */
+  superseded: number;
   duplicate: number;
   commits: number;
   revisions: number;
@@ -151,21 +153,6 @@ function claimedBaseVersion(value: unknown): number | null {
   return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : null;
 }
 
-/** True when every op targets a span that is already committed. */
-function targetsOnlyClosedSpans(value: unknown, canvas: TheiaCanvas): boolean {
-  if (!isRecord(value) || !Array.isArray(value.ops) || value.ops.length === 0) return false;
-  for (const op of value.ops) {
-    if (!isRecord(op) || !Array.isArray(op.span) || op.span.length !== 2) return false;
-    const [start, end] = op.span;
-    if (!Number.isInteger(start) || !Number.isInteger(end)) return false;
-    const span = canvas.spans.find(
-      (candidate) => candidate.start === start && candidate.end === end,
-    );
-    if (!span || span.open) return false;
-  }
-  return true;
-}
-
 /**
  * Apply one round of deltas.
  *
@@ -198,6 +185,7 @@ export function reduceRound(
     rejectedLocked: 0,
     rejectedExpert: 0,
     skippedZeroWeight: 0,
+    superseded: 0,
     duplicate: 0,
     commits: 0,
     revisions: 0,
@@ -227,11 +215,20 @@ export function reduceRound(
       stats.rejectedStale += 1;
       continue;
     }
+    if (
+      options.expectedRound !== undefined &&
+      isRecord(raw) &&
+      typeof raw.round === 'number' &&
+      raw.round !== options.expectedRound
+    ) {
+      stats.rejectedStale += 1;
+      continue;
+    }
     let delta: TheiaDelta;
     try {
       delta = parseDelta(raw, baseSnapshot, { allowRevisions: config.allowRevisions });
-    } catch {
-      if (!config.allowRevisions && targetsOnlyClosedSpans(raw, baseSnapshot)) {
+    } catch (error) {
+      if (error instanceof DeltaLockError && !config.allowRevisions) {
         stats.rejectedLocked += 1;
       } else {
         stats.rejectedInvalid += 1;
@@ -277,7 +274,12 @@ export function reduceRound(
       if (!span || (!span.open && !config.allowRevisions)) continue;
       const key = `${delta.expert}\u0000${op.span[0]}:${op.span[1]}`;
       const previous = best.get(key);
-      if (!previous || weight > previous.weight) {
+      // Equal weight from the same expert must not depend on arrival order.
+      if (
+        !previous ||
+        weight > previous.weight ||
+        (weight === previous.weight && op.text < previous.text)
+      ) {
         best.set(key, {
           weight,
           text: op.text,
@@ -298,6 +300,7 @@ export function reduceRound(
     contributors.add(entry.deltaId);
   }
   stats.applied = contributors.size;
+  stats.superseded = accepted.length - contributors.size;
 
   const decisions: CommitDecision[] = [];
   for (const span of canvas.spans) {
@@ -339,6 +342,7 @@ export function reduceRound(
       openSpans: stats.openSpans,
       noCommitStreak,
       allowRevisions: config.allowRevisions,
+      spanCount: nextCanvas.spans.length,
     },
     config,
   );
@@ -374,6 +378,7 @@ export function isStopped(
       openSpans: openSpanCount(state.canvas),
       noCommitStreak: state.noCommitStreak,
       allowRevisions: resolved.allowRevisions,
+      spanCount: state.canvas.spans.length,
     },
     resolved,
   );

@@ -106,10 +106,14 @@ export interface StopInput {
    * spend its revision budget. Stop on patience/max rounds instead.
    */
   allowRevisions?: boolean;
+  /** Total span slots; a zero-span canvas is complete even with revisions on. */
+  spanCount?: number;
 }
 
 export function shouldStop(input: StopInput, config: StopConfig): StopReason | null {
-  if (input.openSpans === 0 && input.allowRevisions !== true) return 'complete';
+  if (input.openSpans === 0 && (input.allowRevisions !== true || input.spanCount === 0)) {
+    return 'complete';
+  }
   if (input.noCommitStreak >= config.patience) return 'stalled';
   if (input.round >= config.maxRounds) return 'max-rounds';
   return null;

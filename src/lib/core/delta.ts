@@ -25,6 +25,14 @@ export class DeltaError extends Error {
   }
 }
 
+/** A well-formed op that targets a span already committed by the host. */
+export class DeltaLockError extends DeltaError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeltaLockError';
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -75,6 +83,12 @@ function parseOp(value: unknown, canvas: TheiaCanvas, allowRevisions: boolean): 
     throw new DeltaError(`op.text must be a string of 1..${MAX_DELTA_TEXT_CHARS} chars`);
   }
   if (!findEditableSpan(canvas, start, end, allowRevisions)) {
+    const committed = canvas.spans.some(
+      (span) => span.start === start && span.end === end && !span.open,
+    );
+    if (committed && !allowRevisions) {
+      throw new DeltaLockError('op.span is already committed');
+    }
     throw new DeltaError('op.span does not match an editable span');
   }
   const op: TheiaEditOp = { kind: 'replace', span: [start, end], text: value.text };

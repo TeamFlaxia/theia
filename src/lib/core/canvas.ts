@@ -254,6 +254,9 @@ export function commitSpans(
   }
 
   text += canvas.text.slice(cursor);
+  if (text.length > MAX_CANVAS_CHARS) {
+    throw new CanvasError(`committed canvas exceeds ${MAX_CANVAS_CHARS} characters`);
+  }
   return { version: canvas.version + 1, text, spans };
 }
 

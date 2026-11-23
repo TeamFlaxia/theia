@@ -91,7 +91,8 @@ export function calibratedWeight(delta: TheiaDelta, ctx: ConfidenceContext): num
   const reliability = reliabilityOf(ctx.reliability, delta.expert);
   const age = Math.max(0, ctx.round - delta.round, delta.ageRounds ?? 0);
   const freshness = clamp(ctx.decay, 0, 1) ** age;
-  const stability = ctx.stability?.[delta.expert] ?? 1;
+  const stability =
+    ctx.stability && Object.hasOwn(ctx.stability, delta.expert) ? ctx.stability[delta.expert] : 1;
   const weight = probability * reliability * freshness * stability;
   if (!Number.isFinite(weight) || weight <= 0) return 0;
   return Math.min(weight, ctx.maxWeight);
