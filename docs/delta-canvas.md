@@ -1,7 +1,9 @@
 # Delta Canvas — Theia の分散アンサンブル中核
 
-> 状態: T2（Theia core）実装済み。Crowd の executor と FriedFlaxia の dLLM は後続。
-> 関連: `TeamFlaxia/flaxia-crowd#147`（theia-inference 契約）、`TeamFlaxia/friedflaxia#1`（denoise_step 設計）。
+> 状態: T1–T4 と R1 実装済み。Crowd の `theia-inference` executor、FriedFlaxia の
+> dLLM（pin 済み Q4_0）、SDK 0.8.0 が main に入っている。残りは T5（LoRA expert 配布）。
+> 関連: `TeamFlaxia/flaxia-crowd#147`（契約）、`#149`（executor）、`#150`（swarm 削除）、
+> `TeamFlaxia/friedflaxia#3`（denoise_step/LoRA）、`#4`（モデル pin）。
 
 ## 1. 位置づけ
 
@@ -124,11 +126,11 @@ v1 は `allowRevisions: false` なので、commit 済み span への別候補は
 
 ## 7. 次のステップ
 
-1. **T1**: Crowd SDK の `theia-inference` 契約に `phase` / `canvas` / `TheiaDelta` を反映（PR #147）。
-2. **T3**: FriedFlaxia に `denoise_step` と LoRA 適用を実装（PR #1）。
-3. **T4**: Crowd に `theia-inference` executor を追加し、`ROUTABLE_WORKLOADS` に入れる。
-4. **R1**: T4 の後で `swarm-inference` 一式を削除し、SDK を 0.8.0 に上げる。
-5. **T5**: LoRA expert の配布・capability routing・warm cache。
+1. ~~**T1**: Crowd SDK の `theia-inference` 契約~~（#147、済）。
+2. ~~**T3**: FriedFlaxia の `denoise_step` / LoRA / モデル pin~~（#3, #4、済）。
+3. ~~**T4**: Crowd の `theia-inference` executor と `ROUTABLE_WORKLOADS`~~（#149、済）。
+4. ~~**R1**: `swarm-inference` 削除と SDK 0.8.0~~（#150、済）。
+5. **T5**: LoRA expert の配布・capability routing・warm cache（次）。
 
 ## 8. テスト
 

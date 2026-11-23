@@ -101,6 +101,9 @@ Authorization: Bearer {CROWD_API_KEY}
   "payload": {
     "messages": [...],
     "model": "qwen-dlm-4b",
+    "phase": "generate",
+    "steps": 8,
+    "maxNewTokens": 128,
     "maxSteps": 128
   },
   "timeoutMs": 120000,
@@ -109,8 +112,9 @@ Authorization: Bearer {CROWD_API_KEY}
 ```
 
 その後 `GET /crowd/tasks/:id` をポーリングし、`status === "done"` の
-`result` からテキストを取り出す。`result.swarm` があれば `SwarmMeta` として
-UI に反映する。
+`result` からテキストを取り出す。`result.swarm` は旧 swarm 時代の任意
+フィールドで、SDK 0.8.0 以降は返らない。UI の `SwarmMeta` は
+`buildSwarmMeta` のフォールバックを使う。
 
-`theia-inference` workload が未実装の間は submit が失敗し、
+`theia-inference` が利用できない場合（Crowd 未設定・5xx・タイムアウト）は
 `FallbackInference` が demo に切り替える（`meta.notice` に理由を明示）。

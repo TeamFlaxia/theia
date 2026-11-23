@@ -81,7 +81,7 @@ function extractSwarm(result: unknown, model: string): SwarmMeta {
   return {
     ...fallback,
     engine: 'crowd',
-    notice: 'Crowd から応答を受け取りました（swarm メタデータは未提供）。',
+    notice: 'Crowd から応答を受け取りました（アンサンブル統計は未提供）。',
   };
 }
 
@@ -128,6 +128,11 @@ export class CrowdInference implements InferencePort {
           payload: {
             messages: request.messages,
             model: request.model ?? this.model,
+            phase: 'generate',
+            // The node's generate loop reads steps per 32-token chunk and a
+            // separate response budget; maxSteps is the UI's denoise budget.
+            steps: 8,
+            maxNewTokens: 128,
             maxSteps: request.maxSteps,
           },
           timeoutMs: this.timeoutMs,
