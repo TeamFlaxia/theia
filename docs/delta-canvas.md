@@ -42,11 +42,13 @@ SpanState   = {
   revisionCount, cooldownUntil,
 }
 Candidate   = { text, weight, experts, firstRound, lastRound }
+SpanState  += { committed, open, revisionCount, cooldownUntil, committedSupport }
 ```
 
 - `replace` は **span スロット**に対して行う。commit 時に span の長さが変わっても、
   同じパスで後続 span を rebase するので span ID は安定。
-- evidence は重みの和。**可換**なので到着順に依存しない。
+- evidence は重みの和。ラウンド内では **expert×span ごとに最強候補のみ**を採用し、
+  同点は text の code-unit 順で決めるので到着順に依存しない。
 - `seenDeltaIds` により再送は冪等。
 - commit 後の evidence は勝者 1 件に畳む。改訂時に古い候補が残らない。
 
@@ -91,9 +93,11 @@ weight = p(token) × reliability(expert) × freshness(round) × stability
 4. `round - firstRound + 1 >= config.minRounds`（持続）
 5. `margin >= config.margin`
 
-v1 は `allowRevisions: false` なので、commit 済み span は `locked` になり、
-**振動しない**。v1.5 では同じ gate で改訂を許可する。`allowRevisions` のときは
-coverage 1 でも `complete` にせず、patience / maxRounds で停止する。
+v1 は `allowRevisions: false` なので、commit 済み span への別候補は parse 時に
+`rejectedLocked` として落ち、**振動しない**（同一候補は `unchanged`）。v1.5 では
+同じ gate で改訂を許可する。`allowRevisions` のときは coverage 1 でも `complete`
+にせず、patience / maxRounds で停止する。commit 後の supported 数は
+`committedSupport` に保存し、evidence が decay しても agreement は保つ。
 
 停止条件:
 
@@ -111,7 +115,7 @@ coverage 1 でも `complete` にせず、patience / maxRounds で停止する。
 | `src/lib/core/confidence.ts` | Beta reliability、freshness、校正 |
 | `src/lib/core/convergence.ts` | commit gate、停止条件 |
 | `src/lib/core/ensemble.ts` | 1 ラウンドの reducer、統計 |
-| `tests/ensemble.test.ts` | 収束・振動防止・冪等性・順序非依存・改訂 |
+| `tests/ensemble.test.ts` | 収束・振動防止・冪等性・順序非依存・改訂・expert 偽装・prototype 安全 |
 
 `reduceRound` は入力 state を変更しない（reliability も clone する）ので、
 同じ state と delta 列から同じ結果を再生できる。
@@ -128,7 +132,7 @@ coverage 1 でも `complete` にせず、patience / maxRounds で停止する。
 
 ```bash
 cd theia
-npm test          # 42 tests（既存 23 + ensemble 19）
+npm test          # 59 tests（既存 23 + ensemble 36）
 npm run typecheck
 npx biome check src/lib/core tests/ensemble.test.ts
 ```
