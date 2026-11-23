@@ -20,6 +20,9 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 - **青 × 白の紙面** — フラクタルノイズ SVG を multiply で重ねた紙の質感。
 - **Self-Repulsion マージ** — confidence 重み付き確率平均＋ count penalty。PoE /
   logit 平均 / 確率平均も選択可能。
+- **Delta Canvas** — 共有テキストに対する expert の `replace` 差分を証拠として
+  蓄積し、margin / 持続 / cooldown / 改訂予算で決定的に確定する。詳細は
+  [docs/delta-canvas.md](docs/delta-canvas.md)。
 - **ベンダーロックインなし** — core と HTTP ハンドラは Web 標準のみ。Cloudflare
   Pages Functions は薄いアダプタで、Node でも静的ホスト＋任意の fetch ランタイム
   でも動く。詳細は [docs/vendor-neutrality.md](docs/vendor-neutrality.md)。

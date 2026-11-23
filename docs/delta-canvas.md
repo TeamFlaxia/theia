@@ -1,0 +1,130 @@
+# Delta Canvas — Theia の分散アンサンブル中核
+
+> 状態: T2（Theia core）実装済み。Crowd の executor と FriedFlaxia の dLLM は後続。
+> 関連: `TeamFlaxia/flaxia-crowd#147`（theia-inference 契約）、`TeamFlaxia/friedflaxia#1`（denoise_step 設計）。
+
+## 1. 位置づけ
+
+Theia は **star 型**の分散推論にする。
+
+```
+                 ┌─ expert A (LoRA: code)  ─┐
+Theia host ──────┼─ expert B (LoRA: math)  ─┼──► host reducer (canvas)
+ (canvas v)      └─ expert C (LoRA: chat)  ─┘        │
+        ▲                                            │
+        └────────── next block round ◄───────────────┘
+```
+
+- `swarm-inference` の chain / layer split / WebRTC / hop HMAC は使わない。
+- 各 expert は **普通の Crowd タスク**。host が fan-out し、host が reduce する。
+- したがって coordinator にセッション機構は不要。host が唯一の writer。
+- 「調停なし」は「モデル間の lead を決めない」という意味で、host の決定的な merge 関数は残す。
+
+## 2. 確定した設計判断
+
+| # | 判断 | 理由 |
+|---|---|---|
+| D1 | **LoRA Experts から始める** | base と tokenizer を共有でき、delta と confidence が直接比較できる |
+| D2 | **`phase: 'generate' \| 'denoise'` を追加** | 1 workload のまま、ベースラインと block round を両立 |
+| D3 | **Delta は v1 `replace` のみ** | masked diffusion の基本操作と一致。offset/長さ交渉が不要 |
+| D4 | **v1 は commit-once**（`allowRevisions: false`） | 発散しないことを最優先。改訂は v1.5 |
+| D5 | **挿入・削除は v2** | 安定 span ID と Levenshtein アラインメントが必要 |
+| D6 | **異種トークナイザは byte-level で後続** | まず同一 tokenizer で merge 力学を検証 |
+
+## 3. 状態モデル
+
+```ts
+CanvasState = { version, text, spans: SpanState[] }
+SpanState   = {
+  id, start, end, committed, open,
+  evidence: Map<text, Candidate>,
+  experts: Set<expert>,
+  revisionCount, cooldownUntil,
+}
+Candidate   = { text, weight, experts, firstRound, lastRound }
+```
+
+- `replace` は **span スロット**に対して行う。commit 時に span の長さが変わっても、
+  同じパスで後続 span を rebase するので span ID は安定。
+- evidence は重みの和。**可換**なので到着順に依存しない。
+- `seenDeltaIds` により再送は冪等。
+- commit 後の evidence は勝者 1 件に畳む。改訂時に古い候補が残らない。
+
+### 射影（projection）
+
+```
+top = argmax(weight, support, firstRound, text)
+margin = top.weight - second.weight
+```
+
+決定的なタイブレーク（weight → support → firstRound → 辞書順）なので、
+同じ delta 集合からは常に同じ canvas になる。
+
+## 4. Confidence の校正
+
+生の自己申告 confidence は過信・相関誤差を持つ。ホストは判定者なしで次を掛ける。
+
+```
+weight = p(token) × reliability(expert) × freshness(round) × stability
+```
+
+- `p(token)`: `tokenProbs` があれば幾何平均、なければ自己申告。
+- `reliability`: Beta 事後分布。commit で勝った expert は α+1、負けた expert は β+1。
+  上限 64 observation でスケールし、初期の勝率が永久に固定されないようにする。
+- `freshness`: `decay^(round - delta.round)`。
+- `stability`: 将来の trajectory 安定性用（既定 1）。
+
+`reliability` は **生存時間による自己教師**で、「調停なし」でも
+「どの expert の confidence を信じるか」を学習できる。
+
+## 5. Commit gate
+
+`decideSpan` は次をすべて満たすときだけ commit する。
+
+1. `margin >= config.margin`
+2. `support >= config.minSupport`（distinct experts）
+3. `round - firstRound + 1 >= config.minRounds`（持続）
+4. `round >= cooldownUntil`（改訂時）
+5. `revisionCount < revisionBudget`（改訂時）
+6. 候補が現在の committed と異なる
+
+v1 は `allowRevisions: false` なので、commit 済み span は `locked` になり、
+**振動しない**。v1.5 では同じ gate で改訂を許可する。
+
+停止条件:
+
+- 全 span committed → `complete`
+- `patience` ラウンド連続で commit なし → `stalled`
+- `maxRounds` → `max-rounds`
+
+## 6. 実装
+
+| ファイル | 役割 |
+|---|---|
+| `src/lib/core/types.ts` | `TheiaCanvas` / `TheiaDelta` / `TheiaEditOp` |
+| `src/lib/core/delta.ts` | 非信頼入力の検証・正規化・token 確率 |
+| `src/lib/core/canvas.ts` | evidence、射影、commit、rebase、agreement |
+| `src/lib/core/confidence.ts` | Beta reliability、freshness、校正 |
+| `src/lib/core/convergence.ts` | commit gate、停止条件 |
+| `src/lib/core/ensemble.ts` | 1 ラウンドの reducer、統計 |
+| `tests/ensemble.test.ts` | 収束・振動防止・冪等性・順序非依存・改訂 |
+
+`reduceRound` は入力 state を変更しない（reliability も clone する）ので、
+同じ state と delta 列から同じ結果を再生できる。
+
+## 7. 次のステップ
+
+1. **T1**: Crowd SDK の `theia-inference` 契約に `phase` / `canvas` / `TheiaDelta` を反映（PR #147）。
+2. **T3**: FriedFlaxia に `denoise_step` と LoRA 適用を実装（PR #1）。
+3. **T4**: Crowd に `theia-inference` executor を追加し、`ROUTABLE_WORKLOADS` に入れる。
+4. **R1**: T4 の後で `swarm-inference` 一式を削除し、SDK を 0.8.0 に上げる。
+5. **T5**: LoRA expert の配布・capability routing・warm cache。
+
+## 8. テスト
+
+```bash
+cd theia
+npm test          # 42 tests（既存 23 + ensemble 19）
+npm run typecheck
+npx biome check src/lib/core tests/ensemble.test.ts
+```
