@@ -37,8 +37,13 @@ export interface ConfidenceContext {
 const DEFAULT_RELIABILITY: Reliability = { alpha: 1, beta: 1 };
 const MAX_OBSERVATIONS = 64;
 
+function ownReliability(state: ReliabilityState, expert: string): Reliability | undefined {
+  // `state[expert]` would resolve names such as `__proto__` to the prototype.
+  return Object.hasOwn(state, expert) ? state[expert] : undefined;
+}
+
 export function reliabilityOf(state: ReliabilityState, expert: string): number {
-  const entry = state[expert] ?? DEFAULT_RELIABILITY;
+  const entry = ownReliability(state, expert) ?? DEFAULT_RELIABILITY;
   return entry.alpha / (entry.alpha + entry.beta);
 }
 
@@ -49,7 +54,7 @@ export function reliabilityOf(state: ReliabilityState, expert: string): number {
  * ensemble forever: this is a running estimate, not a global ranking.
  */
 export function recordOutcome(state: ReliabilityState, expert: string, survived: boolean): void {
-  const entry = state[expert] ?? { ...DEFAULT_RELIABILITY };
+  const entry = { ...(ownReliability(state, expert) ?? DEFAULT_RELIABILITY) };
   if (survived) entry.alpha += 1;
   else entry.beta += 1;
   const total = entry.alpha + entry.beta;
@@ -58,7 +63,27 @@ export function recordOutcome(state: ReliabilityState, expert: string, survived:
     entry.alpha *= scale;
     entry.beta *= scale;
   }
-  state[expert] = entry;
+  // Assignment would invoke the `__proto__` setter on a normal object.
+  Object.defineProperty(state, expert, {
+    value: entry,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+/** Null-prototype copy so caller-supplied maps cannot pollute a prototype. */
+export function cloneReliability(state: ReliabilityState): ReliabilityState {
+  const out: ReliabilityState = Object.create(null) as ReliabilityState;
+  for (const [expert, entry] of Object.entries(state)) {
+    Object.defineProperty(out, expert, {
+      value: { ...entry },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return out;
 }
 
 export function calibratedWeight(delta: TheiaDelta, ctx: ConfidenceContext): number {

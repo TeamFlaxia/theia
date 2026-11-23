@@ -28,6 +28,8 @@ export interface SpanState {
   experts: Set<string>;
   revisionCount: number;
   cooldownUntil: number;
+  /** Distinct experts that supported the committed text at commit time. */
+  committedSupport: number;
 }
 
 export interface CanvasState {
@@ -35,6 +37,11 @@ export interface CanvasState {
   text: string;
   spans: SpanState[];
 }
+
+/** Mirrors MAX_THEIA_CANVAS_CHARS in the Crowd SDK. */
+export const MAX_CANVAS_CHARS = 64_000;
+/** Mirrors MAX_THEIA_SPANS in the Crowd SDK. */
+export const MAX_CANVAS_SPANS = 512;
 
 export class CanvasError extends Error {
   constructor(message: string) {
@@ -61,6 +68,12 @@ function assertSpans(text: string, spans: readonly TheiaSpan[]): void {
 }
 
 export function createCanvas(text: string, spans: readonly TheiaSpan[]): CanvasState {
+  if (text.length > MAX_CANVAS_CHARS) {
+    throw new CanvasError(`canvas text exceeds ${MAX_CANVAS_CHARS} characters`);
+  }
+  if (spans.length > MAX_CANVAS_SPANS) {
+    throw new CanvasError(`canvas exceeds ${MAX_CANVAS_SPANS} spans`);
+  }
   assertSpans(text, spans);
   return {
     version: 0,
@@ -75,6 +88,7 @@ export function createCanvas(text: string, spans: readonly TheiaSpan[]): CanvasS
       experts: new Set(),
       revisionCount: 0,
       cooldownUntil: 0,
+      committedSupport: 0,
     })),
   };
 }
@@ -156,7 +170,9 @@ function compareCandidates(a: Candidate, b: Candidate): number {
   if (b.weight !== a.weight) return b.weight - a.weight;
   if (b.experts.size !== a.experts.size) return b.experts.size - a.experts.size;
   if (a.firstRound !== b.firstRound) return a.firstRound - b.firstRound;
-  return a.text.localeCompare(b.text);
+  // Code-unit order is locale-independent and total; localeCompare can return
+  // 0 for distinct strings and falls back to insertion order.
+  return a.text < b.text ? -1 : a.text > b.text ? 1 : 0;
 }
 
 /** Deterministic projection of one span's evidence. */
@@ -219,6 +235,7 @@ export function commitSpans(
     const evidence = decision
       ? new Map([[decision.text, { ...decision.candidate, lastRound: decision.round }]])
       : span.evidence;
+    const committedSupport = decision ? decision.candidate.experts.size : span.committedSupport;
     spans.push({
       ...span,
       start,
@@ -228,6 +245,7 @@ export function commitSpans(
       evidence,
       revisionCount,
       cooldownUntil: decision ? decision.round + 1 : span.cooldownUntil,
+      committedSupport,
     });
     cursor = span.end;
   }
@@ -257,9 +275,12 @@ export function agreement(canvas: CanvasState): number {
   let counted = 0;
   for (const span of canvas.spans) {
     if (span.experts.size === 0) continue;
-    const { candidate } = projectSpan(span);
-    if (!candidate) continue;
-    total += candidate.experts.size / span.experts.size;
+    // Committed evidence decays (so revisions remain possible); use the support
+    // stored at commit time instead of the current weight.
+    const support = span.open
+      ? (projectSpan(span).candidate?.experts.size ?? 0)
+      : span.committedSupport;
+    total += support / span.experts.size;
     counted += 1;
   }
   return counted === 0 ? 0 : total / counted;

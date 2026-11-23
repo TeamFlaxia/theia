@@ -100,7 +100,7 @@ export interface TheiaCanvas {
 
 export type TheiaEditOp = {
   kind: 'replace';
-  /** Must exactly match one of the canvas' open spans. */
+  /** Must exactly match an editable span of the canvas snapshot. */
   span: [number, number];
   text: string;
   /** Optional per-token probabilities used to calibrate confidence. */
