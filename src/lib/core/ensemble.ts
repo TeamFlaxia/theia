@@ -18,6 +18,7 @@ import {
   coverage,
   createCanvas,
   decayEvidence,
+  MAX_CANVAS_CHARS,
   openSpanCount,
   snapshot,
   spanAt,
@@ -86,6 +87,8 @@ export interface RoundStats {
   skippedZeroWeight: number;
   /** Deltas accepted but fully superseded by another delta in this round. */
   superseded: number;
+  /** Valid commits dropped because they would exceed the canvas cap. */
+  rejectedOversize: number;
   duplicate: number;
   commits: number;
   revisions: number;
@@ -186,6 +189,7 @@ export function reduceRound(
     rejectedExpert: 0,
     skippedZeroWeight: 0,
     superseded: 0,
+    rejectedOversize: 0,
     duplicate: 0,
     commits: 0,
     revisions: 0,
@@ -218,7 +222,7 @@ export function reduceRound(
     if (
       options.expectedRound !== undefined &&
       isRecord(raw) &&
-      typeof raw.round === 'number' &&
+      Number.isInteger(raw.round) &&
       raw.round !== options.expectedRound
     ) {
       stats.rejectedStale += 1;
@@ -318,6 +322,18 @@ export function reduceRound(
       support: decision.support,
     });
     if (!span.open) stats.revisions += 1;
+  }
+
+  // A near-cap canvas can only absorb so much replacement text. Drop the whole
+  // commit set instead of throwing out of the reducer; the host should reserve
+  // headroom before dispatch.
+  const projectedLength = decisions.reduce(
+    (length, decision) => length - (decision.span.end - decision.span.start) + decision.text.length,
+    canvas.text.length,
+  );
+  if (projectedLength > MAX_CANVAS_CHARS) {
+    stats.rejectedOversize = decisions.length;
+    decisions.length = 0;
   }
 
   for (const decision of decisions) {

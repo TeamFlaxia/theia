@@ -615,21 +615,40 @@ describe('ensemble hardening', () => {
     assert.equal(bad.stats.rejectedLocked, 0);
   });
 
-  it('refuses a commit that grows the canvas past its cap', () => {
+  it('drops a commit that would grow the canvas past its cap', () => {
     const text = 'x'.repeat(63_990) + '____';
     const state = createEnsemble(text, [{ id: 'a', start: 63_990, end: 63_994 }]);
-    assert.throws(() =>
-      reduceRound(
-        state,
-        [
-          delta({
-            id: 'a',
-            ops: [{ kind: 'replace', span: [63_990, 63_994], text: 'y'.repeat(512) }],
-          }),
-        ],
-        { config: config() },
-      ),
+    const result = reduceRound(
+      state,
+      [
+        delta({
+          id: 'a',
+          ops: [{ kind: 'replace', span: [63_990, 63_994], text: 'y'.repeat(512) }],
+        }),
+      ],
+      { config: config() },
     );
+    assert.equal(result.stats.rejectedOversize, 1);
+    assert.equal(result.stats.commits, 0);
+    assert.equal(result.state.canvas.text, text);
+  });
+
+  it('rejects a NUL in an expert id', () => {
+    const result = reduceRound(
+      createEnsemble(TEXT, SPANS),
+      [delta({ id: 'nul', expert: 'code\u0000x' })],
+      { config: config() },
+    );
+    assert.equal(result.stats.rejectedInvalid, 1);
+  });
+
+  it('classifies a non-integer expected round as invalid', () => {
+    const result = reduceRound(createEnsemble(TEXT, SPANS), [delta({ round: Number.NaN })], {
+      config: config(),
+      expectedRound: 1,
+    });
+    assert.equal(result.stats.rejectedInvalid, 1);
+    assert.equal(result.stats.rejectedStale, 0);
   });
 
   it('completes an empty canvas even when revisions are enabled', () => {

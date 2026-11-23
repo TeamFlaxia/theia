@@ -42,7 +42,7 @@ SpanState   = {
   revisionCount, cooldownUntil,
 }
 Candidate   = { text, weight, experts, firstRound, lastRound }
-SpanState  += { committed, open, revisionCount, cooldownUntil, committedSupport }
+SpanState  += { committedSupport }  # commit 時の support 数
 ```
 
 - `replace` は **span スロット**に対して行う。commit 時に span の長さが変わっても、
@@ -98,6 +98,8 @@ v1 は `allowRevisions: false` なので、commit 済み span への別候補は
 同じ gate で改訂を許可する。`allowRevisions` のときは coverage 1 でも `complete`
 にせず、patience / maxRounds で停止する。commit 後の supported 数は
 `committedSupport` に保存し、evidence が decay しても agreement は保つ。
+（v1.5 では incumbent の evidence が decay しきると、低 confidence の挑戦者でも
+改訂できる。改訂を止めたいホストは dispatch 時に headroom と cooldown を調整する。）
 
 停止条件:
 

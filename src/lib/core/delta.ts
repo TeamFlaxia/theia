@@ -123,6 +123,9 @@ export function parseDelta(
   if (!nonEmptyString(value.expert, MAX_EXPERT_ID_CHARS)) {
     throw new DeltaError('delta.expert is invalid');
   }
+  if (value.expert.includes('\0')) {
+    throw new DeltaError('delta.expert must not contain NUL');
+  }
   if (!isIntegerInRange(value.baseVersion, 0, Number.MAX_SAFE_INTEGER)) {
     throw new DeltaError('delta.baseVersion is invalid');
   }
