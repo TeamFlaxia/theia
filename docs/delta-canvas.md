@@ -57,8 +57,9 @@ top = argmax(weight, support, firstRound, text)
 margin = top.weight - second.weight
 ```
 
-決定的なタイブレーク（weight → support → firstRound → 辞書順）なので、
-同じ delta 集合からは常に同じ canvas になる。
+決定的なタイブレーク（weight → support → firstRound → UTF-16 code-unit 順）なので、
+同じ delta 集合からは常に同じ canvas になる。`localeCompare` はロケール依存で
+同値になる文字列もあるため使わない。
 
 ## 4. Confidence の校正
 
@@ -68,10 +69,13 @@ margin = top.weight - second.weight
 weight = p(token) × reliability(expert) × freshness(round) × stability
 ```
 
-- `p(token)`: `tokenProbs` があれば幾何平均、なければ自己申告。
+- `p(token)`: `tokenProbs` があれば自己申告との小さい方（幾何平均）。
 - `reliability`: Beta 事後分布。commit で勝った expert は α+1、負けた expert は β+1。
   上限 64 observation でスケールし、初期の勝率が永久に固定されないようにする。
-- `freshness`: `decay^(round - delta.round)`。
+  `__proto__` などのプロトタイプ名は own-property 判定で既定値 0.5 に落とす。
+- `allowedExperts` / `expectedRound` / `expectedBaseVersion`: ホストがタスク発行時に
+  スタンプし、ノードの自己申告 expert・round・baseVersion と照合する。
+- `freshness`: `decay^max(0, round - delta.round, ageRounds)`。
 - `stability`: 将来の trajectory 安定性用（既定 1）。
 
 `reliability` は **生存時間による自己教師**で、「調停なし」でも
@@ -81,15 +85,15 @@ weight = p(token) × reliability(expert) × freshness(round) × stability
 
 `decideSpan` は次をすべて満たすときだけ commit する。
 
-1. `margin >= config.margin`
-2. `support >= config.minSupport`（distinct experts）
-3. `round - firstRound + 1 >= config.minRounds`（持続）
-4. `round >= cooldownUntil`（改訂時）
-5. `revisionCount < revisionBudget`（改訂時）
-6. 候補が現在の committed と異なる
+1. 候補が現在の committed と異なる（同じなら `unchanged`）
+2. commit 済みなら revisions 有効・`revisionCount < revisionBudget`・cooldown 経過
+3. `support >= config.minSupport`（distinct experts）
+4. `round - firstRound + 1 >= config.minRounds`（持続）
+5. `margin >= config.margin`
 
 v1 は `allowRevisions: false` なので、commit 済み span は `locked` になり、
-**振動しない**。v1.5 では同じ gate で改訂を許可する。
+**振動しない**。v1.5 では同じ gate で改訂を許可する。`allowRevisions` のときは
+coverage 1 でも `complete` にせず、patience / maxRounds で停止する。
 
 停止条件:
 

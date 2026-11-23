@@ -43,7 +43,7 @@ npm run dev          # http://localhost:3100 （/api も同時に起動）
 ### テスト / ビルド
 
 ```bash
-npm test             # merge / handler / demo / parser
+npm test             # canvas / ensemble / merge / handler / demo / parser
 npm run typecheck
 npm run build        # dist/ に静的 SPA
 npm run preview
@@ -137,10 +137,10 @@ CrowdInference   DemoInference / FallbackInference
    │               │
    └──────┬────────┘
           ▼
-src/lib/core/               merge.ts / demo.ts / types.ts（純関数）
+src/lib/core/               canvas / delta / confidence / convergence / ensemble / merge / demo（純関数）
 ```
 
-- `src/lib/core/` — プラットフォーム非依存。マージ数学とデモ生成。
+- `src/lib/core/` — プラットフォーム非依存。Delta Canvas・マージ数学・デモ生成。
 - `src/lib/ports/` — `InferencePort` などの境界。
 - `src/lib/adapters/` — Crowd / demo / fallback。fetch だけを使う。
 - `src/lib/server/` — portable handler と composition root。
