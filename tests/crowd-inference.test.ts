@@ -51,7 +51,7 @@ describe('CrowdInference submission', () => {
     const body = JSON.parse(String(seen?.body));
     assert.equal(body.priority, 3);
     assert.equal(body.payload.phase, 'generate');
-    assert.ok(seen?.headers && JSON.stringify(seen.headers).includes('secret') === false);
+    assert.equal(new Headers(seen?.headers).get('authorization'), 'Bearer secret');
   });
 
   it('rejects an unsafe task id without issuing a poll request', async () => {

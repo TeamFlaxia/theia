@@ -32,12 +32,13 @@ describe('extractText', () => {
     assert.equal(extractText({ tokens: ['a', 'b'] }), 'ab');
   });
 
-  it('falls back to JSON but caps the length and never throws on cycles', () => {
+  it('caps long text and never leaks unstructured upstream fields', () => {
     const result = { text: 'x'.repeat(100_000) };
     assert.ok(extractText(result).length <= 64_000);
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
-    assert.equal(extractText(cyclic), '[unserializable]');
+    assert.equal(extractText(cyclic), '');
+    assert.equal(extractText({ output: 42, internal: { host: '10.0.0.5' } }), '');
   });
 
   it('extracts a string result but caps it', () => {
@@ -68,6 +69,16 @@ describe('extractMeta', () => {
     assert.match(meta.merge.rule, /^(confidence-count|logit-mean|probability-mean|poe)$/);
     assert.equal('extra' in meta, false);
     assert.equal(({} as any).polluted, undefined);
+  });
+
+  it('drops the fallback notice when real stats are provided', () => {
+    const meta = extractMeta(
+      { swarm: { paths: 2, nodes: [{ id: 'a', confidence: 0.9 }], merge: { steps: [{ step: 1 }] } } },
+      'm',
+    );
+    assert.equal(meta.notice, undefined);
+    assert.ok(Number.isInteger(meta.paths));
+    assert.ok(meta.merge.steps.every((step) => Number.isInteger(step.step)));
   });
 
   it('produces a deterministic fallback notice when no stats are provided', () => {

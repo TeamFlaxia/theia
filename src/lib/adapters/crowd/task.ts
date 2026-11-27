@@ -9,6 +9,7 @@ const MAX_REASON_CHARS = 200;
 const MAX_TEXT_CHARS = 64_000;
 const MAX_NODES = 64;
 const MAX_STEPS = 64;
+const encoder = new TextEncoder();
 
 export interface TaskRecordLike {
   id?: string;
@@ -26,6 +27,10 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
   return Math.min(max, Math.max(min, value));
 }
 
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  return Math.floor(clampNumber(value, min, max, fallback));
+}
+
 /** 上流レスポンスを検証し、既知の形に正規化する。 */
 export function parseTaskRecord(raw: unknown): TaskRecordLike {
   if (!isRecord(raw)) throw new Error('invalid_task');
@@ -38,7 +43,7 @@ export function parseTaskRecord(raw: unknown): TaskRecordLike {
     } catch {
       throw new Error('invalid_task');
     }
-    if (encoded && encoded.length > MAX_RESULT_BYTES) throw new Error('invalid_task');
+    if (encoder.encode(encoded).byteLength > MAX_RESULT_BYTES) throw new Error('invalid_task');
   }
   return {
     id: typeof raw.id === 'string' ? raw.id : undefined,
@@ -48,7 +53,7 @@ export function parseTaskRecord(raw: unknown): TaskRecordLike {
   };
 }
 
-/** 完了テキストを取り出す。サイズ上限を守り、循環参照でも落ちない。 */
+/** 完了テキストを取り出す。未知の形は固定文字列に落とし、上流の任意フィールドを出さない。 */
 export function extractText(result: unknown): string {
   if (typeof result === 'string') return result.slice(0, MAX_TEXT_CHARS);
   if (!isRecord(result)) return '';
@@ -61,11 +66,7 @@ export function extractText(result: unknown): string {
   if (isRecord(message) && typeof message.content === 'string') {
     return message.content.slice(0, MAX_TEXT_CHARS);
   }
-  try {
-    return JSON.stringify(result).slice(0, MAX_TEXT_CHARS);
-  } catch {
-    return '[unserializable]';
-  }
+  return '';
 }
 
 /** 旧 `result.swarm` 由来の任意オブジェクトをそのまま UI へ流さない。 */
@@ -75,7 +76,7 @@ export function extractMeta(result: unknown, model: string): SwarmMeta {
   const source = result.swarm;
   if (!isRecord(source)) return meta;
 
-  const paths = clampNumber(source.paths, 1, 64, 1);
+  const paths = clampInt(source.paths, 1, 64, 1);
   const nodesRaw = Array.isArray(source.nodes) ? source.nodes.slice(0, MAX_NODES) : [];
   const nodes: SwarmNode[] = nodesRaw.filter(isRecord).map((node, index) => ({
     id: typeof node.id === 'string' ? node.id.slice(0, 64) : `node-${index + 1}`,
@@ -86,7 +87,7 @@ export function extractMeta(result: unknown, model: string): SwarmMeta {
     status: NODE_STATUSES.includes(node.status as SwarmNodeStatus)
       ? (node.status as SwarmNodeStatus)
       : 'idle',
-    latencyMs: clampNumber(node.latencyMs, 0, 600_000, 0),
+    latencyMs: clampInt(node.latencyMs, 0, 600_000, 0),
   }));
   const mergeRaw = isRecord(source.merge) ? source.merge : {};
   const rule = RULES.includes(mergeRaw.rule as MergeRule)
@@ -94,16 +95,17 @@ export function extractMeta(result: unknown, model: string): SwarmMeta {
     : 'confidence-count';
   const stepsRaw = Array.isArray(mergeRaw.steps) ? mergeRaw.steps.slice(0, MAX_STEPS) : [];
   const steps = stepsRaw.filter(isRecord).map((step, index) => ({
-    step: clampNumber(step.step, 0, 1_000_000, index + 1),
-    totalSteps: clampNumber(step.totalSteps, 1, 1_000_000, Math.max(1, stepsRaw.length)),
-    committed: clampNumber(step.committed, 0, 1_000_000, 0),
-    masked: clampNumber(step.masked, 0, 1_000_000, 0),
+    step: clampInt(step.step, 0, 1_000_000, index + 1),
+    totalSteps: clampInt(step.totalSteps, 1, 1_000_000, Math.max(1, stepsRaw.length)),
+    committed: clampInt(step.committed, 0, 1_000_000, 0),
+    masked: clampInt(step.masked, 0, 1_000_000, 0),
     confidence: clampNumber(step.confidence, 0, 1, 0.5),
-    activeNodes: clampNumber(step.activeNodes, 0, MAX_NODES, 0),
+    activeNodes: clampInt(step.activeNodes, 0, MAX_NODES, 0),
   }));
 
   return {
     ...meta,
+    notice: undefined,
     paths,
     nodes: nodes.length > 0 ? nodes : meta.nodes,
     merge: {
@@ -121,12 +123,7 @@ function fallbackMeta(model: string): SwarmMeta {
     model,
     paths: 1,
     nodes: [],
-    merge: {
-      rule: 'confidence-count',
-      temperature: 0.6,
-      strength: 64,
-      steps: [],
-    },
+    merge: { rule: 'confidence-count', temperature: 0.6, strength: 64, steps: [] },
     notice: 'Crowd responded, but no ensemble statistics were provided.',
   };
 }

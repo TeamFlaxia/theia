@@ -8,19 +8,15 @@ import { extractMeta, extractText, parseTaskRecord, type TaskRecordLike } from '
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface CrowdInferenceOptions {
-  /** Crowd orchestrator root, e.g. https://crowd.flaxia.app */
   baseUrl: string;
   apiKey: string;
   model?: string;
   workload?: string;
-  /** 最初のポーリング間隔（低レイテンシ開始）。 */
   pollIntervalMs?: number;
   maxPollIntervalMs?: number;
   timeoutMs?: number;
-  /** 同じタスクを多个ワーカーへ出し、最初の成功を採る（テールレイテンシ対策）。 */
   replicas?: number;
   allowedHosts?: readonly string[];
-  /** テスト用の fetch 注入。本番は Web 標準の fetch。 */
   fetchImpl?: FetchLike;
 }
 
@@ -30,6 +26,8 @@ export class CrowdUnavailableError extends Error {
     this.name = 'CrowdUnavailableError';
   }
 }
+
+const MAX_RESPONSE_BYTES = 128_000;
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) return Promise.resolve();
@@ -53,12 +51,13 @@ interface SubmitResponse {
 }
 
 /**
- * Flaxia Crowd の orchestrator に dLLM タスクを投入する推論アダプタ。
+ * Flaxia Crowd への submit → poll アダプタ。
  *
- * - submit / poll の両方に期限と abort を付ける（ハングしたソケットを残さない）
- * - ポーリングは 25ms から始めて指数バックオフ（中央キュー待ちを短縮）
- * - 任意の replica 数で同じタスクを出し、最初の完了を採用（テールレイテンシ対策）
- * - 上流レスポンスは検証・正規化し、任意フィールドを UI へ流さない
+ * - 単一の deadline（performance.now）で予算を管理する
+ * - submit / poll ともに signal と timeout、リダイレクト拒否
+ * - 一時的な 5xx / 429 / ネットワーク blip は deadline まで再試行
+ * - ポーリングにはジッタを入れ、 thundering herd を避ける
+ * - 上流レスポンスはバイト上限付きで読み、既知フィールドだけを UI へ渡す
  */
 export class CrowdInference implements InferencePort {
   readonly mode = 'crowd' as const;
@@ -80,7 +79,9 @@ export class CrowdInference implements InferencePort {
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
     this.maxPollIntervalMs = Math.max(this.pollIntervalMs, positiveOr(options.maxPollIntervalMs, 600));
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
-    this.replicas = Math.min(4, Math.max(1, Math.floor(options.replicas ?? 1)));
+    this.replicas = Number.isSafeInteger(options.replicas)
+      ? Math.min(4, Math.max(1, options.replicas!))
+      : 1;
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
@@ -89,6 +90,37 @@ export class CrowdInference implements InferencePort {
       'content-type': 'application/json',
       authorization: `Bearer ${this.apiKey}`,
     });
+  }
+
+  private async readJson(response: Response): Promise<unknown> {
+    const declared = Number(response.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) throw new CrowdUnavailableError();
+    if (!response.body) return JSON.parse(await response.text());
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_RESPONSE_BYTES) throw new CrowdUnavailableError();
+        chunks.push(value);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // already released
+      }
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(bytes));
   }
 
   private async submit(payload: Record<string, unknown>, parent: AbortSignal): Promise<string> {
@@ -101,13 +133,13 @@ export class CrowdInference implements InferencePort {
           workload: this.workload,
           payload,
           timeoutMs: this.timeoutMs,
-          priority: 3, // interactive
+          priority: 3,
         }),
         signal: timed.signal,
         redirect: 'error',
       });
       if (!response.ok) throw new CrowdUnavailableError();
-      const submitted = (await response.json()) as SubmitResponse;
+      const submitted = (await this.readJson(response)) as SubmitResponse;
       const taskId = submitted.taskId ?? submitted.id;
       if (!isSafeTaskId(taskId)) throw new CrowdUnavailableError();
       return taskId;
@@ -118,27 +150,51 @@ export class CrowdInference implements InferencePort {
     }
   }
 
-  private async watch(taskId: string, parent: AbortSignal): Promise<TaskRecordLike> {
-    const startedAt = Date.now();
+  /** 1 つでも失敗したら兄弟の submit を abort し、孤立タスクを増やさない。 */
+  private async submitAll(payload: Record<string, unknown>, parent: AbortSignal): Promise<string[]> {
+    const internal = new AbortController();
+    const combined = combineSignals(parent, internal.signal);
+    try {
+      return await Promise.all(
+        Array.from({ length: this.replicas }, () => this.submit(payload, combined.signal)),
+      );
+    } catch (error) {
+      internal.abort();
+      throw error;
+    } finally {
+      combined.clear();
+    }
+  }
+
+  private async watch(taskId: string, parent: AbortSignal, deadline: number): Promise<TaskRecordLike> {
     let attempt = 0;
     while (!parent.aborted) {
-      if (Date.now() - startedAt > this.timeoutMs) throw new CrowdUnavailableError();
-      await sleep(nextPollDelay(attempt, this.pollIntervalMs, this.maxPollIntervalMs), parent);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new CrowdUnavailableError();
+      const base = nextPollDelay(attempt, this.pollIntervalMs, this.maxPollIntervalMs);
+      await sleep(Math.max(1, Math.min(base * (0.5 + Math.random()), remaining)), parent);
       if (parent.aborted) throw new CrowdUnavailableError();
 
-      const timed = withTimeout(parent, Math.min(this.timeoutMs, 30_000));
+      const timed = withTimeout(parent, Math.min(remaining, 30_000));
       try {
         const response = await this.doFetch(
           `${this.baseUrl}/crowd/tasks/${encodeURIComponent(taskId)}`,
           { headers: this.headers(), signal: timed.signal, redirect: 'error' },
         );
-        if (!response.ok) throw new CrowdUnavailableError();
-        const task = parseTaskRecord(await response.json());
+        if (!response.ok) {
+          if (response.status >= 500 || response.status === 429) {
+            attempt += 1;
+            continue;
+          }
+          throw new CrowdUnavailableError();
+        }
+        const task = parseTaskRecord(await this.readJson(response));
         if (task.status === 'failed') throw new CrowdUnavailableError();
-        if (task.status === 'done') return task;
+        if (task.status === 'done' && extractText(task.result).length > 0) return task;
         attempt += 1;
       } catch {
-        throw new CrowdUnavailableError();
+        if (parent.aborted || performance.now() >= deadline) throw new CrowdUnavailableError();
+        attempt += 1;
       } finally {
         timed.clear();
       }
@@ -146,38 +202,46 @@ export class CrowdInference implements InferencePort {
     throw new CrowdUnavailableError();
   }
 
-  private async race(taskIds: string[], parent: AbortSignal): Promise<TaskRecordLike> {
+  private async race(taskIds: string[], parent: AbortSignal, deadline: number): Promise<TaskRecordLike> {
     const race = new AbortController();
     const combined = combineSignals(parent, race.signal);
+    const timer = setTimeout(() => race.abort(), Math.max(1, deadline - performance.now()));
     try {
-      const winner = await Promise.any(taskIds.map((id) => this.watch(id, combined.signal)));
-      race.abort(); // 負け.task のポーリングを止める
+      const winner = await Promise.any(taskIds.map((id) => this.watch(id, combined.signal, deadline)));
+      race.abort();
       return winner;
     } catch {
       throw new CrowdUnavailableError();
     } finally {
+      clearTimeout(timer);
       combined.clear();
     }
   }
 
   async *stream(request: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
+    const deadline = performance.now() + this.timeoutMs;
+    const model = request.model ?? this.model;
     const payload = {
       messages: request.messages,
-      model: request.model ?? this.model,
+      model,
       phase: 'generate',
-      // The node's generate loop reads steps per 32-token chunk and a separate
-      // response budget; maxSteps is the UI's denoise budget.
       steps: 8,
       maxNewTokens: 128,
       maxSteps: clampMaxSteps(request.maxSteps),
     };
 
-    const taskIds = await Promise.all(
-      Array.from({ length: this.replicas }, () => this.submit(payload, signal)),
-    );
+    let taskIds: string[];
+    try {
+      taskIds = await this.submitAll(payload, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      throw error;
+    }
+    if (signal.aborted) return;
+
     let task: TaskRecordLike;
     try {
-      task = await this.race(taskIds, signal);
+      task = await this.race(taskIds, signal, deadline);
     } catch (error) {
       if (signal.aborted) return;
       throw error;
@@ -185,15 +249,15 @@ export class CrowdInference implements InferencePort {
     if (signal.aborted) return;
 
     const text = extractText(task.result);
-    yield { type: 'meta', meta: extractMeta(task.result, this.model) };
+    yield { type: 'meta', meta: extractMeta(task.result, model) };
 
-    const chunks = chunkText(text);
     let tokens = 0;
-    for (const chunk of chunks) {
+    for (const chunk of chunkText(text)) {
       if (signal.aborted) return;
       yield { type: 'token', token: chunk };
       tokens += 1;
     }
+    if (signal.aborted) return;
     yield { type: 'done', usage: { steps: clampMaxSteps(request.maxSteps) ?? 8, tokens } };
   }
 }
