@@ -15,6 +15,7 @@ THEIA_MODEL = "theia-demo-2b"
 # THEIA_CROWD_POLL_MS = "25"
 # THEIA_CROWD_MAX_POLL_MS = "600"
 # THEIA_CROWD_TIMEOUT_MS = "120000"
+# THEIA_CROWD_FIRST_EVENT_MS = "8000"
 
 # Secrets (set with `wrangler pages secret put <NAME> --project-name theia`):
 #   CROWD_API_KEY

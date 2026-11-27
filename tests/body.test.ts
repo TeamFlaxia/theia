@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { readJsonBounded } from '../src/lib/server/body.ts';
 
-function request(body: string | Uint8Array | undefined, headers: Record<string, string> = {}): Request {
+function request(
+  body: string | Uint8Array | undefined,
+  headers: Record<string, string> = {},
+): Request {
   return new Request('http://localhost/api/chat', {
     method: 'POST',
     headers,
@@ -12,7 +15,10 @@ function request(body: string | Uint8Array | undefined, headers: Record<string, 
 
 describe('readJsonBounded', () => {
   it('parses a small JSON body', async () => {
-    const result = await readJsonBounded(request('{"messages":[{"role":"user","content":"hi"}]}'), 1024);
+    const result = await readJsonBounded(
+      request('{"messages":[{"role":"user","content":"hi"}]}'),
+      1024,
+    );
     assert.equal(result.ok, true);
     if (result.ok) assert.equal((result.value as any).messages.length, 1);
   });

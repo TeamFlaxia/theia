@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { FallbackInference } from '../src/lib/adapters/local/fallback-inference.ts';
 import { buildSwarmMeta } from '../src/lib/core/demo.ts';
 import type { ChatRequest, StreamEvent } from '../src/lib/core/types.ts';
 import type { InferencePort } from '../src/lib/ports/inference.ts';
-import { FallbackInference } from '../src/lib/adapters/local/fallback-inference.ts';
 
 const request: ChatRequest = { messages: [{ role: 'user', content: 'hi' }] };
 
-function port(
-  mode: 'demo' | 'crowd',
-  events: StreamEvent[] = [],
-  failure?: string,
-): InferencePort {
+function port(mode: 'demo' | 'crowd', events: StreamEvent[] = [], failure?: string): InferencePort {
   return {
     mode,
     model: `${mode}-model`,
@@ -90,7 +86,9 @@ describe('FallbackInference', () => {
       port('demo', [meta(), meta(), meta(), { type: 'done' }]),
     );
     const events = await collect(fallback);
-    const metas = events.filter((event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta');
+    const metas = events.filter(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
     assert.equal(metas.length, 3);
     for (const event of metas) {
       assert.equal(event.meta.engine, 'demo');
@@ -136,7 +134,10 @@ describe('FallbackInference', () => {
       port('demo', [meta()]),
     );
     const events = await collect(fallback);
-    assert.deepEqual(events.map((event) => event.type), ['done']);
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ['done'],
+    );
   });
 
   it('returns nothing when the caller aborts', async () => {

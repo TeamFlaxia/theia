@@ -29,9 +29,26 @@ export const DECODE_QUANTS = ['q4_0', 'q4_1', 'q6_k', 'q8_0'] as const;
 export type EmitQuant = (typeof EMIT_QUANTS)[number];
 
 export const GATE_IDS = [
-  'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7',
-  'T1', 'T2', 'T3', 'T4', 'T5', 'T6',
-  'G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6',
+  'C1',
+  'C2',
+  'C3',
+  'C4',
+  'C5',
+  'C6',
+  'C7',
+  'T1',
+  'T2',
+  'T3',
+  'T4',
+  'T5',
+  'T6',
+  'G0',
+  'G1',
+  'G2',
+  'G3',
+  'G4',
+  'G5',
+  'G6',
 ] as const;
 
 /** 各ゲートが「どこで何を確認するか」。check.mjs --contract がこの定義を検査する。 */
@@ -119,11 +136,20 @@ export type ArtifactValidation =
 export type PinValidation = { ok: true } | { ok: false; errors: string[] };
 
 const ID = /^[a-z][a-z0-9._-]{1,63}$/;
-const HF_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?\/[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$/;
-const SHA256 = /^[0-9a-f]{64}$/;
+const HF_REPO =
+  /^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?\/[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$/;
 const FILE = /^[A-Za-z0-9_.-]+\.gguf$/;
 
-const SPEC_KEYS = ['id', 'source', 'conversion', 'tokens', 'training', 'runtime', 'sizeTarget', 'gates'];
+const SPEC_KEYS = [
+  'id',
+  'source',
+  'conversion',
+  'tokens',
+  'training',
+  'runtime',
+  'sizeTarget',
+  'gates',
+];
 const ARTIFACT_KEYS = ['modelId', 'repo', 'revision', 'file', 'url', 'sha256', 'maxBytes'];
 
 function unknownKeys(value: Record<string, unknown>, allowed: readonly string[]): string[] {
@@ -149,11 +175,8 @@ export function validateSpec(input: unknown): Validation {
   if (!isRecord(source)) {
     errors.push('source must be an object');
   } else {
-    if (
-      typeof source.repo !== 'string' ||
-      !HF_REPO.test(source.repo) ||
-      source.repo.includes('..')
-    ) errors.push('source.repo must be owner/name without dot segments');
+    if (typeof source.repo !== 'string' || !HF_REPO.test(source.repo) || source.repo.includes('..'))
+      errors.push('source.repo must be owner/name without dot segments');
     if (!isHex(source.revision, 40)) errors.push('source.revision must be a 40-hex git commit');
   }
 
@@ -161,12 +184,17 @@ export function validateSpec(input: unknown): Validation {
   if (!isRecord(conversion)) {
     errors.push('conversion must be an object');
   } else {
-    if (conversion.architecture !== DLLM_ARCHITECTURE) errors.push(`architecture must be ${DLLM_ARCHITECTURE}`);
-    if (typeof conversion.quant !== 'string' || !EMIT_QUANTS.includes(conversion.quant as EmitQuant)) {
+    if (conversion.architecture !== DLLM_ARCHITECTURE)
+      errors.push(`architecture must be ${DLLM_ARCHITECTURE}`);
+    if (
+      typeof conversion.quant !== 'string' ||
+      !EMIT_QUANTS.includes(conversion.quant as EmitQuant)
+    ) {
       errors.push(`quant must be one of ${EMIT_QUANTS.join(', ')}`);
     }
     if (conversion.tokenizerModel !== 'qwen3') errors.push("tokenizerModel must be 'qwen3'");
-    if (conversion.attentionKeyLength !== ATTENTION_KEY_LENGTH) errors.push(`attentionKeyLength must be ${ATTENTION_KEY_LENGTH}`);
+    if (conversion.attentionKeyLength !== ATTENTION_KEY_LENGTH)
+      errors.push(`attentionKeyLength must be ${ATTENTION_KEY_LENGTH}`);
     if (conversion.tieWordEmbeddings !== true) errors.push('tieWordEmbeddings must be true');
   }
 
@@ -189,7 +217,7 @@ export function validateSpec(input: unknown): Validation {
     if (training.lossWeightType !== 'scheduler') errors.push("lossWeightType must be 'scheduler'");
     if (training.lossNormType !== 'token') errors.push("lossNormType must be 'token'");
     if (training.lossWeightFormula !== "-α'(t)/(1-α(t)+1e-6)") {
-      errors.push('lossWeightFormula must describe -(α\'(t)/(1-α(t)+1e-6))');
+      errors.push("lossWeightFormula must describe -(α'(t)/(1-α(t)+1e-6))");
     }
     if (training.timeEpsilon !== 1e-3) errors.push('timeEpsilon must be 1e-3');
     if (training.rightShiftLogits !== false) errors.push('rightShiftLogits must be false');
@@ -213,7 +241,12 @@ export function validateSpec(input: unknown): Validation {
   } else {
     if (runtime.blockSize !== BLOCK_SIZE) errors.push('runtime.blockSize must be 32');
     if (runtime.contextTokens !== CONTEXT_TOKENS) errors.push('runtime.contextTokens must be 512');
-    if (typeof runtime.maxBytes !== 'number' || !Number.isSafeInteger(runtime.maxBytes) || runtime.maxBytes <= 0 || runtime.maxBytes > ONE_GIB) {
+    if (
+      typeof runtime.maxBytes !== 'number' ||
+      !Number.isSafeInteger(runtime.maxBytes) ||
+      runtime.maxBytes <= 0 ||
+      runtime.maxBytes > ONE_GIB
+    ) {
       errors.push('runtime.maxBytes must be a positive integer <= 1 GiB');
     }
   }
@@ -234,11 +267,15 @@ export function validateSpec(input: unknown): Validation {
     if (new Set(gates).size !== gates.length) errors.push('gates contains duplicates');
     const missing = GATE_IDS.filter((gate) => !gates.includes(gate));
     if (missing.length > 0) errors.push(`gates missing: ${missing.join(', ')}`);
-    const unknown = gates.filter((gate) => typeof gate !== 'string' || !GATE_IDS.includes(gate as (typeof GATE_IDS)[number]));
+    const unknown = gates.filter(
+      (gate) => typeof gate !== 'string' || !GATE_IDS.includes(gate as (typeof GATE_IDS)[number]),
+    );
     if (unknown.length > 0) errors.push(`gates unknown: ${unknown.join(', ')}`);
   }
 
-  return errors.length === 0 ? { ok: true, value: input as unknown as ModelSpec } : { ok: false, errors };
+  return errors.length === 0
+    ? { ok: true, value: input as unknown as ModelSpec }
+    : { ok: false, errors };
 }
 
 export function validateArtifact(input: unknown): ArtifactValidation {
@@ -246,12 +283,20 @@ export function validateArtifact(input: unknown): ArtifactValidation {
   if (!isRecord(input)) return { ok: false, errors: ['artifact must be an object'] };
   for (const key of unknownKeys(input, ARTIFACT_KEYS)) errors.push(`unknown artifact key: ${key}`);
 
-  if (typeof input.modelId !== 'string' || !ID.test(input.modelId)) errors.push('modelId is invalid');
-  if (typeof input.repo !== 'string' || !HF_REPO.test(input.repo)) errors.push('repo must be owner/name');
+  if (typeof input.modelId !== 'string' || !ID.test(input.modelId))
+    errors.push('modelId is invalid');
+  if (typeof input.repo !== 'string' || !HF_REPO.test(input.repo))
+    errors.push('repo must be owner/name');
   if (!isHex(input.revision, 40)) errors.push('revision must be 40-hex');
-  if (typeof input.file !== 'string' || !FILE.test(input.file)) errors.push('file must be a plain .gguf name');
+  if (typeof input.file !== 'string' || !FILE.test(input.file))
+    errors.push('file must be a plain .gguf name');
   if (!isHex(input.sha256, 64)) errors.push('sha256 must be 64-lowercase-hex');
-  if (typeof input.maxBytes !== 'number' || !Number.isSafeInteger(input.maxBytes) || input.maxBytes <= 0 || input.maxBytes > ONE_GIB) {
+  if (
+    typeof input.maxBytes !== 'number' ||
+    !Number.isSafeInteger(input.maxBytes) ||
+    input.maxBytes <= 0 ||
+    input.maxBytes > ONE_GIB
+  ) {
     errors.push('maxBytes must be <= 1 GiB');
   }
   if (typeof input.url === 'string') {
@@ -264,7 +309,8 @@ export function validateArtifact(input: unknown): ArtifactValidation {
         url.port ||
         url.username ||
         url.password
-      ) errors.push('url must be https://huggingface.co without port or userinfo');
+      )
+        errors.push('url must be https://huggingface.co without port or userinfo');
       if (url.pathname !== expected) errors.push('url must be /<repo>/resolve/<rev>/<file>');
       if (url.search || url.hash) errors.push('url must not contain query or fragment');
     } catch {
@@ -283,11 +329,13 @@ export function validatePinned(spec: ModelSpec, artifact: PinnedArtifact): PinVa
   const errors: string[] = [];
   if (spec.id !== artifact.modelId) errors.push('artifact.modelId must equal spec.id');
   if (spec.source.repo !== artifact.repo) errors.push('artifact.repo must equal spec.source.repo');
-  if (spec.source.revision !== artifact.revision) errors.push('artifact.revision must equal spec.source.revision');
+  if (spec.source.revision !== artifact.revision)
+    errors.push('artifact.revision must equal spec.source.revision');
   if (artifact.maxBytes > spec.runtime.maxBytes || artifact.maxBytes > ONE_GIB) {
     errors.push('artifact.maxBytes exceeds the runtime budget');
   }
-  if (!artifact.file.includes(spec.conversion.quant)) errors.push('artifact.file must match the quant');
+  if (!artifact.file.includes(spec.conversion.quant))
+    errors.push('artifact.file must match the quant');
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
 }
 
@@ -299,10 +347,14 @@ export function buildCommandPlan(spec: ModelSpec): CommandStep[] {
       id: 'convert-ar',
       cwd: '.',
       argv: [
-        'python3', CONVERT_AR_TOOL,
-        '--model_name_or_path', spec.source.repo,
-        '--revision', spec.source.revision,
-        '--output_dir', `.models/a2d/${spec.id}`,
+        'python3',
+        CONVERT_AR_TOOL,
+        '--model_name_or_path',
+        spec.source.repo,
+        '--revision',
+        spec.source.revision,
+        '--output_dir',
+        `.models/a2d/${spec.id}`,
       ],
       gate: 'C5',
     },
@@ -310,24 +362,42 @@ export function buildCommandPlan(spec: ModelSpec): CommandStep[] {
       id: 'sft',
       cwd: '.',
       argv: [
-        'accelerate', 'launch', SFT_TOOL,
-        '--block_size', String(spec.training.blockSize),
-        '--max_length', String(spec.training.maxLength),
-        '--num_train_epochs', String(spec.training.epochs),
-        '--learning_rate', String(spec.training.learningRate),
-        '--lr_scheduler_type', spec.training.cosine ? 'cosine' : 'linear',
-        '--warmup_ratio', String(spec.training.warmupRatio),
-        '--global_batch_size', String(spec.training.globalBatch),
+        'accelerate',
+        'launch',
+        SFT_TOOL,
+        '--block_size',
+        String(spec.training.blockSize),
+        '--max_length',
+        String(spec.training.maxLength),
+        '--num_train_epochs',
+        String(spec.training.epochs),
+        '--learning_rate',
+        String(spec.training.learningRate),
+        '--lr_scheduler_type',
+        spec.training.cosine ? 'cosine' : 'linear',
+        '--warmup_ratio',
+        String(spec.training.warmupRatio),
+        '--global_batch_size',
+        String(spec.training.globalBatch),
         ...(spec.training.bf16 ? ['--bf16'] : []),
-        '--response_only', String(spec.training.responseOnly),
-        '--loss_weight_type', spec.training.lossWeightType,
-        '--loss_norm_type', spec.training.lossNormType,
-        '--loss_weight_formula', spec.training.lossWeightFormula,
-        '--time_epsilon', String(spec.training.timeEpsilon),
-        '--right_shift_logits', String(spec.training.rightShiftLogits),
-        '--append_eos_block', String(spec.training.appendEOSBlock),
-        '--attention_backend', spec.training.attentionBackend,
-        '--output_dir', sftOut,
+        '--response_only',
+        String(spec.training.responseOnly),
+        '--loss_weight_type',
+        spec.training.lossWeightType,
+        '--loss_norm_type',
+        spec.training.lossNormType,
+        '--loss_weight_formula',
+        spec.training.lossWeightFormula,
+        '--time_epsilon',
+        String(spec.training.timeEpsilon),
+        '--right_shift_logits',
+        String(spec.training.rightShiftLogits),
+        '--append_eos_block',
+        String(spec.training.appendEOSBlock),
+        '--attention_backend',
+        spec.training.attentionBackend,
+        '--output_dir',
+        sftOut,
       ],
       gate: 'C1,C2,C3,C4,C6,C7',
     },
@@ -335,28 +405,45 @@ export function buildCommandPlan(spec: ModelSpec): CommandStep[] {
       id: 'convert-gguf',
       cwd: '.',
       argv: [
-        'python3', CONVERT_GGUF_TOOL, sftOut, ggufOut,
-        '--quant', spec.conversion.quant,
-        '--name', spec.id,
-        '--architecture', spec.conversion.architecture,
-        '--tokenizer_model', spec.conversion.tokenizerModel,
-        '--attention_key_length', String(spec.conversion.attentionKeyLength),
-        '--mask_token_id', String(spec.tokens.mask),
+        'python3',
+        CONVERT_GGUF_TOOL,
+        sftOut,
+        ggufOut,
+        '--quant',
+        spec.conversion.quant,
+        '--name',
+        spec.id,
       ],
       gate: 'G1,G2,G3,G4,G5,G6',
     },
     {
       id: 'pin-verify',
       cwd: '.',
-      argv: ['node', CHECK_TOOL, 'model-dev/model.json'],
+      argv: [
+        'node',
+        '--experimental-strip-types',
+        CHECK_TOOL,
+        'model-dev/model.json',
+        '--artifact',
+        'model-dev/artifact.json',
+      ],
       gate: 'G0',
     },
     {
       id: 'verify-contract',
       cwd: '.',
-      argv: ['node', CHECK_TOOL, 'model-dev/model.json', '--contract'],
+      argv: [
+        'node',
+        '--experimental-strip-types',
+        CHECK_TOOL,
+        'model-dev/model.json',
+        '--contract',
+      ],
       gate: 'T1,T2,T3,T4,T5,T6',
     },
   ];
-  return steps.map((step) => ({ ...step, command: step.argv.join(' ') }));
+  return steps.map((step) => ({
+    ...step,
+    command: step.argv.map((arg) => (/[\s'"`$]/.test(arg) ? JSON.stringify(arg) : arg)).join(' '),
+  }));
 }

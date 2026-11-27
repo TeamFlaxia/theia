@@ -49,7 +49,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** signal または deadline のどちらか先に来たもので reject する。 */
-function abortOrDeadline(signal: AbortSignal, deadline: number): {
+function abortOrDeadline(
+  signal: AbortSignal,
+  deadline: number,
+): {
   promise: Promise<never>;
   clear: () => void;
 } {
@@ -100,7 +103,10 @@ export class CrowdInference implements InferencePort {
     this.model = options.model ?? 'qwen-dlm-4b';
     this.workload = options.workload ?? 'theia-inference';
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
-    this.maxPollIntervalMs = Math.max(this.pollIntervalMs, positiveOr(options.maxPollIntervalMs, 600));
+    this.maxPollIntervalMs = Math.max(
+      this.pollIntervalMs,
+      positiveOr(options.maxPollIntervalMs, 600),
+    );
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
     this.firstEventTimeoutMs = Math.min(
       this.timeoutMs,
@@ -119,7 +125,11 @@ export class CrowdInference implements InferencePort {
     });
   }
 
-  private async readJson(response: Response, signal: AbortSignal, deadline: number): Promise<unknown> {
+  private async readJson(
+    response: Response,
+    signal: AbortSignal,
+    deadline: number,
+  ): Promise<unknown> {
     const guard = abortOrDeadline(signal, deadline);
     try {
       if (!response.body) {
@@ -160,7 +170,11 @@ export class CrowdInference implements InferencePort {
     }
   }
 
-  private async submit(payload: Record<string, unknown>, parent: AbortSignal, deadline: number): Promise<string> {
+  private async submit(
+    payload: Record<string, unknown>,
+    parent: AbortSignal,
+    deadline: number,
+  ): Promise<string> {
     const guard = abortOrDeadline(parent, Math.min(deadline, performance.now() + 30_000));
     try {
       const response = await Promise.race([
@@ -201,13 +215,9 @@ export class CrowdInference implements InferencePort {
     const settled: string[] = [];
     try {
       const tasks = Array.from({ length: this.replicas }, async () => {
-        try {
-          const id = await this.submit(payload, combined.signal, deadline);
-          settled.push(id);
-          return id;
-        } catch (error) {
-          throw error;
-        }
+        const id = await this.submit(payload, combined.signal, deadline);
+        settled.push(id);
+        return id;
       });
       const winner = await Promise.any(tasks);
       internal.abort();
@@ -220,7 +230,11 @@ export class CrowdInference implements InferencePort {
     }
   }
 
-  private async watch(taskId: string, parent: AbortSignal, deadline: number): Promise<TaskRecordLike> {
+  private async watch(
+    taskId: string,
+    parent: AbortSignal,
+    deadline: number,
+  ): Promise<TaskRecordLike> {
     let attempt = 0;
     while (!parent.aborted) {
       const remaining = deadline - performance.now();
@@ -229,7 +243,10 @@ export class CrowdInference implements InferencePort {
       await sleep(Math.max(1, Math.min(base * (0.5 + Math.random()), remaining)), parent);
       if (parent.aborted) throw new CrowdUnavailableError();
 
-      const timed = withTimeout(parent, Math.min(Math.max(1, deadline - performance.now()), 30_000));
+      const timed = withTimeout(
+        parent,
+        Math.min(Math.max(1, deadline - performance.now()), 30_000),
+      );
       let terminal = false;
       try {
         const response = await this.doFetch(
@@ -267,12 +284,18 @@ export class CrowdInference implements InferencePort {
     throw new CrowdUnavailableError();
   }
 
-  private async race(taskIds: string[], parent: AbortSignal, deadline: number): Promise<TaskRecordLike> {
+  private async race(
+    taskIds: string[],
+    parent: AbortSignal,
+    deadline: number,
+  ): Promise<TaskRecordLike> {
     const race = new AbortController();
     const combined = combineSignals(parent, race.signal);
     const timer = setTimeout(() => race.abort(), Math.max(1, deadline - performance.now()));
     try {
-      const winner = await Promise.any(taskIds.map((id) => this.watch(id, combined.signal, deadline)));
+      const winner = await Promise.any(
+        taskIds.map((id) => this.watch(id, combined.signal, deadline)),
+      );
       race.abort();
       return winner;
     } catch {
@@ -284,7 +307,9 @@ export class CrowdInference implements InferencePort {
   }
 
   async *stream(request: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
-    const deadline = performance.now() + this.timeoutMs;
+    const startedAt = performance.now();
+    const deadline = startedAt + this.timeoutMs;
+    const firstEventDeadline = startedAt + this.firstEventTimeoutMs;
     const model = request.model ?? this.model;
     const payload = {
       messages: request.messages,
@@ -306,11 +331,7 @@ export class CrowdInference implements InferencePort {
 
     let task: TaskRecordLike;
     try {
-      task = await this.race(
-        taskIds,
-        signal,
-        Math.min(deadline, performance.now() + this.firstEventTimeoutMs),
-      );
+      task = await this.race(taskIds, signal, Math.min(deadline, firstEventDeadline));
     } catch (error) {
       if (signal.aborted) return;
       throw error;

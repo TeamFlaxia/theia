@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { StreamEvent } from '../src/lib/core/types.ts';
 import { createDeps } from '../src/lib/server/compose.ts';
 import { handleApi } from '../src/lib/server/handler.ts';
-import type { StreamEvent } from '../src/lib/core/types.ts';
 
 function parseSse(body: string): StreamEvent[] {
   return body
@@ -71,7 +71,8 @@ describe('E2E: HTTP -> Crowd adapter -> SSE', () => {
 
   it('falls back to demo end-to-end and reports degradation', async () => {
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () => new Response('secret upstream detail', { status: 500 })) as typeof fetch;
+    globalThis.fetch = (async () =>
+      new Response('secret upstream detail', { status: 500 })) as typeof fetch;
     try {
       const deps = createDeps({
         THEIA_INFERENCE_MODE: 'crowd',
@@ -89,7 +90,7 @@ describe('E2E: HTTP -> Crowd adapter -> SSE', () => {
       }
       assert.equal(deps.inference.mode, 'demo');
       const health = await handleApi(new Request('http://localhost/api/health'), deps);
-      assert.equal((await health.json() as Record<string, unknown>).degraded, true);
+      assert.equal(((await health.json()) as Record<string, unknown>).degraded, true);
     } finally {
       globalThis.fetch = originalFetch;
     }

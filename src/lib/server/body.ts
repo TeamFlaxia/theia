@@ -3,9 +3,7 @@
  * Cloudflare Pages でも Node でも同じ挙動になるよう、Request のストリームだけを見る。
  */
 
-type ReadResult =
-  | { ok: true; value: unknown }
-  | { ok: false; status: number; error: string };
+type ReadResult = { ok: true; value: unknown } | { ok: false; status: number; error: string };
 
 export async function readJsonBounded(request: Request, maxBytes: number): Promise<ReadResult> {
   if (!request.body) return { ok: false, status: 400, error: 'invalid_json' };

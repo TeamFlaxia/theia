@@ -94,7 +94,9 @@ export async function toWebRequest(
 export async function sendWebResponse(res: ServerResponse, response: Response): Promise<void> {
   res.statusCode = response.status;
   if (!res.headersSent) {
-    response.headers.forEach((value, key) => res.setHeader(key, value));
+    response.headers.forEach((value, key) => {
+      res.setHeader(key, value);
+    });
   }
 
   if (!response.body) {
@@ -123,7 +125,8 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
     } catch {
       // already released
     }
-    if (!res.writableEnded && !res.destroyed && !res.headersSent) {
+    // headersSent は write() 後に true になるため、end() の条件に含めてはいけない。
+    if (!res.writableEnded && !res.destroyed) {
       try {
         res.end();
       } catch {

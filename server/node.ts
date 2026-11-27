@@ -16,8 +16,8 @@ import { originFrom, sendWebResponse, toWebRequest } from './http-adapter.ts';
 
 const PORT = Number(process.env.PORT ?? 3100);
 const ROOT = fileURLToPath(new URL('../dist/', import.meta.url));
-// 1 プロセスで 1 つの deps を共有し、health が実行時の fallback を観測できるようにする。
-const deps = createDeps(process.env);
+// リクエストごとに deps を作る（共有すると並行リクエストの状態が混線する）。
+// 実行時の fallback は meta.notice で利用者へ伝える。
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -47,8 +47,11 @@ async function serveStatic(
     const info = await stat(filePath);
     if (info.isDirectory()) filePath = join(filePath, 'index.html');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' &&
-        (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
+    if (
+      (error as NodeJS.ErrnoException).code !== 'ENOENT' &&
+      (error as NodeJS.ErrnoException).code !== 'ENOTDIR'
+    )
+      throw error;
     // SPA fallback
     filePath = join(ROOT, 'index.html');
   }
@@ -70,12 +73,12 @@ async function serveStatic(
 
 const server = createServer(async (req, res) => {
   try {
-    const origin = `http://${req.headers.host ?? `localhost:${PORT}`}`;
+    const origin = originFrom(req, PORT);
     const url = new URL(req.url ?? '/', origin);
 
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const request = await toWebRequest(req, origin, res);
-      const response = await handleApi(request, deps);
+      const response = await handleApi(request, createDeps(process.env));
       await sendWebResponse(res, response);
       return;
     }
@@ -85,7 +88,10 @@ const server = createServer(async (req, res) => {
     res.setHeader('content-type', file.type);
     res.setHeader('cache-control', file.cache);
     res.setHeader('x-content-type-options', 'nosniff');
-    res.setHeader('content-security-policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'",
+    );
     res.end(file.body);
   } catch (error) {
     if (res.headersSent || res.writableEnded) {
@@ -93,7 +99,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     const malformed = error instanceof URIError || (error as { status?: number })?.status === 413;
-    res.statusCode = malformed ? (error as { status?: number })?.status ?? 400 : 500;
+    res.statusCode = malformed ? ((error as { status?: number })?.status ?? 400) : 500;
     res.setHeader('content-type', 'application/json; charset=utf-8');
     res.setHeader('x-content-type-options', 'nosniff');
     res.end(JSON.stringify({ error: malformed ? 'invalid_request' : 'internal_error' }));

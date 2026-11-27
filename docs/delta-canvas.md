@@ -24,14 +24,14 @@ Theia host ──────┼─ expert B (LoRA: math)  ─┼──► host 
 
 ## 2. 確定した設計判断
 
-| # | 判断 | 理由 |
-|---|---|---|
-| D1 | **LoRA Experts から始める** | base と tokenizer を共有でき、delta と confidence が直接比較できる |
-| D2 | **`phase: 'generate' \| 'denoise'` を追加** | 1 workload のまま、ベースラインと block round を両立 |
-| D3 | **Delta は v1 `replace` のみ** | masked diffusion の基本操作と一致。offset/長さ交渉が不要 |
-| D4 | **v1 は commit-once**（`allowRevisions: false`） | 発散しないことを最優先。改訂は v1.5 |
-| D5 | **挿入・削除は v2** | 安定 span ID と Levenshtein アラインメントが必要 |
-| D6 | **異種トークナイザは byte-level で後続** | まず同一 tokenizer で merge 力学を検証 |
+| #   | 判断                                             | 理由                                                               |
+| --- | ------------------------------------------------ | ------------------------------------------------------------------ |
+| D1  | **LoRA Experts から始める**                      | base と tokenizer を共有でき、delta と confidence が直接比較できる |
+| D2  | **`phase: 'generate' \| 'denoise'` を追加**      | 1 workload のまま、ベースラインと block round を両立               |
+| D3  | **Delta は v1 `replace` のみ**                   | masked diffusion の基本操作と一致。offset/長さ交渉が不要           |
+| D4  | **v1 は commit-once**（`allowRevisions: false`） | 発散しないことを最優先。改訂は v1.5                                |
+| D5  | **挿入・削除は v2**                              | 安定 span ID と Levenshtein アラインメントが必要                   |
+| D6  | **異種トークナイザは byte-level で後続**         | まず同一 tokenizer で merge 力学を検証                             |
 
 ## 3. 状態モデル
 
@@ -88,7 +88,6 @@ weight = p(token) × reliability(expert) × freshness(round) × stability
 ## 5. Commit gate
 
 `decideSpan` は次をすべて満たすときだけ commit する。
-
 1. 候補が現在の committed と異なる（同じなら `unchanged`）
 2. commit 済みなら revisions 有効・`revisionCount < revisionBudget`・cooldown 経過
 3. `support >= config.minSupport`（distinct experts）
@@ -104,22 +103,21 @@ v1 は `allowRevisions: false` なので、commit 済み span への別候補は
 改訂できる。改訂を止めたいホストは dispatch 時に headroom と cooldown を調整する。）
 
 停止条件:
-
 - 全 span committed → `complete`
 - `patience` ラウンド連続で commit なし → `stalled`
 - `maxRounds` → `max-rounds`
 
 ## 6. 実装
 
-| ファイル | 役割 |
-|---|---|
-| `src/lib/core/types.ts` | `TheiaCanvas` / `TheiaDelta` / `TheiaEditOp` |
-| `src/lib/core/delta.ts` | 非信頼入力の検証・正規化・token 確率 |
-| `src/lib/core/canvas.ts` | evidence、射影、commit、rebase、agreement |
-| `src/lib/core/confidence.ts` | Beta reliability、freshness、校正 |
-| `src/lib/core/convergence.ts` | commit gate、停止条件 |
-| `src/lib/core/ensemble.ts` | 1 ラウンドの reducer、統計 |
-| `tests/ensemble.test.ts` | 収束・振動防止・冪等性・順序非依存・改訂・expert 偽装・prototype 安全 |
+| ファイル                      | 役割                                                                  |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `src/lib/core/types.ts`       | `TheiaCanvas` / `TheiaDelta` / `TheiaEditOp`                          |
+| `src/lib/core/delta.ts`       | 非信頼入力の検証・正規化・token 確率                                  |
+| `src/lib/core/canvas.ts`      | evidence、射影、commit、rebase、agreement                             |
+| `src/lib/core/confidence.ts`  | Beta reliability、freshness、校正                                     |
+| `src/lib/core/convergence.ts` | commit gate、停止条件                                                 |
+| `src/lib/core/ensemble.ts`    | 1 ラウンドの reducer、統計                                            |
+| `tests/ensemble.test.ts`      | 収束・振動防止・冪等性・順序非依存・改訂・expert 偽装・prototype 安全 |
 
 `reduceRound` は入力 state を変更しない（reliability も clone する）ので、
 同じ state と delta 列から同じ結果を再生できる。

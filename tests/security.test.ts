@@ -89,7 +89,10 @@ describe('CORS', () => {
   it('echoes only the configured origin', () => {
     const allowed = 'https://app.example.com';
     assert.equal(corsHeaders(allowed, allowed)['access-control-allow-origin'], allowed);
-    assert.equal(corsHeaders('https://evil.example.com', allowed)['access-control-allow-origin'], undefined);
+    assert.equal(
+      corsHeaders('https://evil.example.com', allowed)['access-control-allow-origin'],
+      undefined,
+    );
     assert.equal(corsHeaders(undefined, allowed)['access-control-allow-origin'], undefined);
     assert.equal(corsHeaders('https://evil.example.com')['access-control-allow-origin'], '*');
   });

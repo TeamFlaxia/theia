@@ -35,7 +35,8 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 export function parseTaskRecord(raw: unknown): TaskRecordLike {
   if (!isRecord(raw)) throw new Error('invalid_task');
   const status = typeof raw.status === 'string' ? raw.status : '';
-  if (!TASK_STATUSES.includes(status as (typeof TASK_STATUSES)[number])) throw new Error('invalid_task');
+  if (!TASK_STATUSES.includes(status as (typeof TASK_STATUSES)[number]))
+    throw new Error('invalid_task');
   if (raw.result !== undefined) {
     let encoded: string;
     try {
@@ -94,20 +95,23 @@ export function extractMeta(result: unknown, model: string): SwarmMeta {
         : typeof node.nodeId === 'string' && node.nodeId.length > 0
           ? node.nodeId.slice(0, 64)
           : `node-${index + 1}`;
+    // 64 文字ちょうどの id に suffix を付けると 64 文字に切り詰められて
+    // 元に戻り無限ループするため、最初から余白を確保する。
+    const stem = baseId.slice(0, 58);
     let id = baseId;
     let suffix = 2;
-    while (usedIds.has(id)) id = `${baseId}-${suffix++}`.slice(0, 64);
+    while (usedIds.has(id)) id = `${stem}-${suffix++}`;
     usedIds.add(id);
     return {
-    id,
-    label: typeof node.label === 'string' ? node.label.slice(0, 64) : `node-${index + 1}`,
-    region: typeof node.region === 'string' ? node.region.slice(0, 16) : undefined,
-    weight: clampNumber(node.weight, 0, 1, 1 / Math.max(1, nodesRaw.length)),
-    confidence: clampNumber(node.confidence, 0, 1, 0.5),
-    status: NODE_STATUSES.includes(node.status as SwarmNodeStatus)
-      ? (node.status as SwarmNodeStatus)
-      : 'idle',
-    latencyMs: clampInt(node.latencyMs, 0, 600_000, 0),
+      id,
+      label: typeof node.label === 'string' ? node.label.slice(0, 64) : `node-${index + 1}`,
+      region: typeof node.region === 'string' ? node.region.slice(0, 16) : undefined,
+      weight: clampNumber(node.weight, 0, 1, 1 / Math.max(1, nodesRaw.length)),
+      confidence: clampNumber(node.confidence, 0, 1, 0.5),
+      status: NODE_STATUSES.includes(node.status as SwarmNodeStatus)
+        ? (node.status as SwarmNodeStatus)
+        : 'idle',
+      latencyMs: clampInt(node.latencyMs, 0, 600_000, 0),
     };
   });
   const mergeRaw = isRecord(source.merge) ? source.merge : {};

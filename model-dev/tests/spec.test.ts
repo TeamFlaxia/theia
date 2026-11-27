@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   buildCommandPlan,
@@ -83,7 +83,12 @@ describe('model-dev spec', () => {
   });
 
   it('rejects wrong special token ids', () => {
-    for (const [key, value] of [['mask', 1], ['imStart', 2], ['imEnd', 3], ['bosPad', 4]]) {
+    for (const [key, value] of [
+      ['mask', 1],
+      ['imStart', 2],
+      ['imEnd', 3],
+      ['bosPad', 4],
+    ]) {
       const bad = clone();
       bad.tokens[key] = value;
       assert.equal(validateSpec(bad).ok, false, `${key} must be pinned`);
@@ -113,16 +118,30 @@ describe('pinned artifact', () => {
   });
 
   it('rejects a different host, repo, file or mutable ref', () => {
-    assert.equal(validateArtifact({ ...artifact, url: artifact.url.replace('huggingface.co', 'evil.example') }).ok, false);
-    assert.equal(validateArtifact({ ...artifact, url: artifact.url.replace(artifact.revision, 'main') }).ok, false);
-    assert.equal(validateArtifact({ ...artifact, file: '../../etc/passwd.gguf' }).ok, false);
-    assert.equal(validateArtifact({ ...artifact, sha256: artifact.sha256.toUpperCase() }).ok, false);
     assert.equal(
-      validateArtifact({ ...artifact, url: artifact.url.replace('huggingface.co/', 'huggingface.co:8443/') }).ok,
+      validateArtifact({ ...artifact, url: artifact.url.replace('huggingface.co', 'evil.example') })
+        .ok,
       false,
     );
     assert.equal(
-      validateArtifact({ ...artifact, url: artifact.url.replace('https://', 'https://user:pass@') }).ok,
+      validateArtifact({ ...artifact, url: artifact.url.replace(artifact.revision, 'main') }).ok,
+      false,
+    );
+    assert.equal(validateArtifact({ ...artifact, file: '../../etc/passwd.gguf' }).ok, false);
+    assert.equal(
+      validateArtifact({ ...artifact, sha256: artifact.sha256.toUpperCase() }).ok,
+      false,
+    );
+    assert.equal(
+      validateArtifact({
+        ...artifact,
+        url: artifact.url.replace('huggingface.co/', 'huggingface.co:8443/'),
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateArtifact({ ...artifact, url: artifact.url.replace('https://', 'https://user:pass@') })
+        .ok,
       false,
     );
   });
@@ -132,15 +151,17 @@ describe('pinned artifact', () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(validatePinned(result.value, artifact as never).ok, false);
-    const aligned = { ...artifact, modelId: result.value.id, repo: result.value.source.repo, revision: result.value.source.revision };
+    const aligned = {
+      ...artifact,
+      modelId: result.value.id,
+      repo: result.value.source.repo,
+      revision: result.value.source.revision,
+    };
     assert.equal(validatePinned(result.value, aligned).ok, true);
   });
 
   it('allows dotted model ids used by existing pins', () => {
-    assert.equal(
-      validateArtifact({ ...artifact, modelId: 'qwen3-0.6b-diffusion-bd3lm' }).ok,
-      true,
-    );
+    assert.equal(validateArtifact({ ...artifact, modelId: 'qwen3-0.6b-diffusion-bd3lm' }).ok, true);
   });
 });
 

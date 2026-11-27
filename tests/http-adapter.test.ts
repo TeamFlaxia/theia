@@ -64,6 +64,18 @@ describe('toWebRequest', () => {
 });
 
 describe('sendWebResponse', () => {
+  it('closes the response after streaming a body', async () => {
+    const res = new FakeResponse();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('abc'));
+        controller.close();
+      },
+    });
+    await sendWebResponse(res as any, new Response(body));
+    assert.equal(res.writableEnded, true);
+    assert.equal(Buffer.concat(res.chunks).toString(), 'abc');
+  });
   it('cancels the reader when writing fails', async () => {
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({

@@ -64,7 +64,11 @@ describe('extractMeta', () => {
     assert.equal(meta.model, 'theia-dllm');
     assert.ok(meta.paths >= 1 && meta.paths <= 64);
     assert.ok(meta.nodes.every((node) => node.confidence >= 0 && node.confidence <= 1));
-    assert.ok(meta.nodes.every((node) => ['idle', 'denoising', 'committed', 'dropped'].includes(node.status)));
+    assert.ok(
+      meta.nodes.every((node) =>
+        ['idle', 'denoising', 'committed', 'dropped'].includes(node.status),
+      ),
+    );
     assert.ok(Array.isArray(meta.merge.steps));
     assert.match(meta.merge.rule, /^(confidence-count|logit-mean|probability-mean|poe)$/);
     assert.equal('extra' in meta, false);
@@ -72,11 +76,15 @@ describe('extractMeta', () => {
   });
 
   it('deduplicates node ids so keyed UI lists cannot crash', () => {
-    const meta = extractMeta(
-      { nodes: [{ id: 'dup' }, { id: 'dup' }, { id: 'dup' }] },
-      'm',
-    );
+    const meta = extractMeta({ nodes: [{ id: 'dup' }, { id: 'dup' }, { id: 'dup' }] }, 'm');
     assert.equal(new Set(meta.nodes.map((node) => node.id)).size, meta.nodes.length);
+  });
+
+  it('terminates on duplicate 64-character node ids', { timeout: 500 }, () => {
+    const id = 'a'.repeat(64);
+    const meta = extractMeta({ nodes: [{ id }, { id }] }, 'm');
+    assert.equal(meta.nodes.length, 2);
+    assert.notEqual(meta.nodes[0].id, meta.nodes[1].id);
   });
 
   it('reads SDK 0.8.0 result fields when result.swarm is absent', () => {
@@ -92,7 +100,9 @@ describe('extractMeta', () => {
 
   it('drops the fallback notice when real stats are provided', () => {
     const meta = extractMeta(
-      { swarm: { paths: 2, nodes: [{ id: 'a', confidence: 0.9 }], merge: { steps: [{ step: 1 }] } } },
+      {
+        swarm: { paths: 2, nodes: [{ id: 'a', confidence: 0.9 }], merge: { steps: [{ step: 1 }] } },
+      },
       'm',
     );
     assert.equal(meta.notice, undefined);

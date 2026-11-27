@@ -9,9 +9,10 @@ export function nextPollDelay(attempt: number, baseMs: number, maxMs: number): n
 }
 
 /** 複数の AbortSignal を 1 つに合成する（AbortSignal.any 非対応ランタイムでも動く）。 */
-export function combineSignals(
-  ...signals: AbortSignal[]
-): { signal: AbortSignal; clear: () => void } {
+export function combineSignals(...signals: AbortSignal[]): {
+  signal: AbortSignal;
+  clear: () => void;
+} {
   const controller = new AbortController();
   const listeners: Array<() => void> = [];
   for (const source of signals) {

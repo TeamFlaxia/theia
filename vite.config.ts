@@ -3,7 +3,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import type { Connect } from 'vite';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
-import { sendWebResponse, toWebRequest } from './server/http-adapter.ts';
+import { originFrom, sendWebResponse, toWebRequest } from './server/http-adapter.ts';
 import { createDeps } from './src/lib/server/compose.ts';
 import { handleApi } from './src/lib/server/handler.ts';
 
@@ -11,7 +11,7 @@ import { handleApi } from './src/lib/server/handler.ts';
  * `npm run dev` / `npm run preview` だけで /api も動かすためのミドルウェア。
  * Cloudflare の wrangler を使わず、Pages Functions と同じ handler を叩ける。
  */
-let deps = createDeps(process.env);
+let envOverride: NodeJS.ProcessEnv = process.env;
 
 function apiMiddleware(
   req: Connect.IncomingMessage,
@@ -19,16 +19,16 @@ function apiMiddleware(
   next: Connect.NextFunction,
   label: string,
 ): void {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost:3100'}`);
+  const url = new URL(req.url ?? '/', originFrom(req, 3100));
   if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
     next();
     return;
   }
   void (async () => {
     try {
-      const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
+      const origin = originFrom(req, 3100);
       const request = await toWebRequest(req, origin, res);
-      const response = await handleApi(request, deps);
+      const response = await handleApi(request, createDeps(envOverride));
       await sendWebResponse(res, response);
     } catch {
       if (res.headersSent || res.writableEnded) {
@@ -56,23 +56,23 @@ function theiaApi(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const fileEnv = loadEnv(mode, process.cwd(), '');
-  deps = createDeps({ ...process.env, ...fileEnv } as NodeJS.ProcessEnv);
+  envOverride = { ...process.env, ...fileEnv } as NodeJS.ProcessEnv;
   return {
-  plugins: [
-    // SvelteKit 3 takes its config here; svelte.config.js is no longer read.
-    theiaApi(),
-    sveltekit({
-      adapter: adapter({
-        pages: 'dist',
-        assets: 'dist',
-        fallback: 'index.html',
-        precompress: false,
-        strict: false,
+    plugins: [
+      // SvelteKit 3 takes its config here; svelte.config.js is no longer read.
+      theiaApi(),
+      sveltekit({
+        adapter: adapter({
+          pages: 'dist',
+          assets: 'dist',
+          fallback: 'index.html',
+          precompress: false,
+          strict: false,
+        }),
+        files: { assets: 'public' },
       }),
-      files: { assets: 'public' },
-    }),
-    tailwindcss(),
-  ],
-  server: { port: 3100 },
+      tailwindcss(),
+    ],
+    server: { port: 3100 },
   };
 });

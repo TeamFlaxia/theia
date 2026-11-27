@@ -20,6 +20,9 @@ function fail(message) {
 
 const path = process.argv[2] ?? 'model-dev/model.json';
 const args = process.argv.slice(3);
+for (const flag of args.filter((arg) => arg.startsWith('--'))) {
+  if (!['--contract', '--artifact'].includes(flag)) fail(`unknown flag: ${flag}`);
+}
 let parsed;
 try {
   parsed = JSON.parse(readFileSync(path, 'utf8'));

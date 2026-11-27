@@ -93,10 +93,15 @@ describe('handler hardening', () => {
     await response.text();
     assert.equal(seen?.maxSteps, 256);
 
-    const invalid = await handleApi(post(JSON.stringify({
-      messages: [{ role: 'user', content: 'hi' }],
-      model: '<script>',
-    })), deps());
+    const invalid = await handleApi(
+      post(
+        JSON.stringify({
+          messages: [{ role: 'user', content: 'hi' }],
+          model: '<script>',
+        }),
+      ),
+      deps(),
+    );
     assert.equal(invalid.status, 400);
   });
 
@@ -186,10 +191,12 @@ describe('handler hardening', () => {
     assert.equal(wrong.status, 415);
 
     const bad = await handleApi(
-      post(JSON.stringify({
-        messages: [{ role: 'user', content: 'hi' }],
-        conversationId: 'x'.repeat(129),
-      })),
+      post(
+        JSON.stringify({
+          messages: [{ role: 'user', content: 'hi' }],
+          conversationId: 'x'.repeat(129),
+        }),
+      ),
       deps(),
     );
     assert.equal(bad.status, 400);

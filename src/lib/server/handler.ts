@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatRequest, StreamEvent } from '../core/types.ts';
-import type { TheiaDeps } from './compose.ts';
 import { readJsonBounded } from './body.ts';
+import type { TheiaDeps } from './compose.ts';
 import {
   clampMaxSteps,
   corsHeaders,
@@ -13,11 +13,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 const MAX_MESSAGES = 64;
 const MAX_CHARS = 64_000;
 
-function json(
-  body: unknown,
-  status = 200,
-  headers: Record<string, string> = {},
-): Response {
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -60,8 +56,7 @@ function parseChatRequest(value: unknown): ChatRequest | null {
       ...(typeof message.createdAt === 'number' ? { createdAt: message.createdAt } : {}),
     })),
     model: typeof record.model === 'string' ? record.model : undefined,
-    conversationId:
-      typeof record.conversationId === 'string' ? record.conversationId : undefined,
+    conversationId: typeof record.conversationId === 'string' ? record.conversationId : undefined,
     maxSteps: clampMaxSteps(record.maxSteps),
   };
 }
@@ -160,11 +155,7 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
   const origin = request.headers.get('origin') ?? undefined;
   const cors = corsHeaders(origin, deps.allowedOrigin);
 
-  if (
-    deps.allowedOrigin &&
-    origin !== deps.allowedOrigin &&
-    request.method !== 'OPTIONS'
-  ) {
+  if (deps.allowedOrigin && origin !== deps.allowedOrigin && request.method !== 'OPTIONS') {
     return json({ error: 'origin_forbidden' }, 403, cors);
   }
 

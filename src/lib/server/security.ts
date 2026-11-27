@@ -46,7 +46,9 @@ export function validateModelId(value: unknown): boolean {
 }
 
 export function isSafeTaskId(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= 128 && TASK_ID.test(value);
+  return (
+    typeof value === 'string' && value.length >= 1 && value.length <= 128 && TASK_ID.test(value)
+  );
 }
 
 /** クライアントへ返すエラーは固定コードのみ。内部 URL / stack / 上流本文は出さない。 */

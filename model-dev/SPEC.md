@@ -6,33 +6,33 @@ GGUF として pin するまでの仕様。**モデル選択・品質比較は�
 
 ## 1. パイプライン
 
-| # | 段 | 入力 | 出力 | 実体 |
-|---|---|---|---|---|
-| 1 | AR→A2D | `Qwen3-<small>` (HF) | `a2d-qwen3` checkpoint | `dllm/pipelines/a2d/convert.py` |
-| 2 | SFT | A2D checkpoint + データ | **`.models/sft/<id>`** | `examples/a2d/bd3lm/sft.py` |
-| 3 | GGUF | **SFT 出力** | `qwen3-dllm` GGUF | `../friedflaxia/tools/convert_dllm.py --quant q4_0` |
-| 4 | pin | GGUF + SHA-256 | Crowd 配置可能 | `model-manifest.json` + SDK id + Coordinator warm |
-| 5 | 配線 | pin | denoise fan-out + host reducer | Theia `CrowdInference` |
+| #   | 段     | 入力                    | 出力                           | 実体                                                |
+| --- | ------ | ----------------------- | ------------------------------ | --------------------------------------------------- |
+| 1   | AR→A2D | `Qwen3-<small>` (HF)    | `a2d-qwen3` checkpoint         | `dllm/pipelines/a2d/convert.py`                     |
+| 2   | SFT    | A2D checkpoint + データ | **`.models/sft/<id>`**         | `examples/a2d/bd3lm/sft.py`                         |
+| 3   | GGUF   | **SFT 出力**            | `qwen3-dllm` GGUF              | `../friedflaxia/tools/convert_dllm.py --quant q4_0` |
+| 4   | pin    | GGUF + SHA-256          | Crowd 配置可能                 | `model-manifest.json` + SDK id + Coordinator warm   |
+| 5   | 配線   | pin                     | denoise fan-out + host reducer | Theia `CrowdInference`                              |
 
 `llama-quantize` は**使わない**（`qwen3-dllm` は llama.cpp 標準 arch ではなく、
 変換スクリプトが量子化済みテンソルを直接書く 1 段階方式）。
 
 ## 2. モデル I/F（実行系が要求する値）
 
-| 項目 | 値 | 根拠 |
-|---|---|---|
-| `general.architecture` | `qwen3-dllm` | `friedflaxia_wasm` / `lib.rs` |
-| LoRA adapter arch | `qwen3-dllm-lora` | `models/lora.rs` |
-| 生成可能な量子化 | `q4_0` / `q8_0` | `convert_dllm.py --quant` の choices |
-| デコード可能な量子化 | `q4_0` / `q4_1` / `q6_k` / `q8_0` | `quant/` にカーネルあり |
-| 非対応 | `q5_0` / `q4_k` / `iq*` / `f16` 重み | Forward 時に `unsupported tensor type` |
-| block size | **32** | `THEIA_BLOCK_SIZE = 32` |
-| context | **512** | `THEIA_MAX_CONTEXT_TOKENS = 512` |
-| tokenizer | `tokenizer.ggml.model = qwen3`（BPE）、`<\|mask\|>` id 151669 | `bpe.rs` / `tokenizer.rs` |
-| 特殊トークン | `<\|im_start\|>` 151644 / `<\|im_end\|>` 151645 / bos·pad `<\|endoftext\|>` 151643 | `tokenizer_config.json` |
-| attention.key_length | **128 を明示**（省略すると 64 が黙って使われる） | `dllm.rs:54-67` |
-| output.weight | `tie_word_embeddings=true` なら書かない | `convert_dllm.py:186-189` |
-| chat_template | `convert_dllm.py` は書かない（任意）。Theia は自前構築 | 同スクリプト |
+| 項目                   | 値                                                                                 | 根拠                                   |
+| ---------------------- | ---------------------------------------------------------------------------------- | -------------------------------------- |
+| `general.architecture` | `qwen3-dllm`                                                                       | `friedflaxia_wasm` / `lib.rs`          |
+| LoRA adapter arch      | `qwen3-dllm-lora`                                                                  | `models/lora.rs`                       |
+| 生成可能な量子化       | `q4_0` / `q8_0`                                                                    | `convert_dllm.py --quant` の choices   |
+| デコード可能な量子化   | `q4_0` / `q4_1` / `q6_k` / `q8_0`                                                  | `quant/` にカーネルあり                |
+| 非対応                 | `q5_0` / `q4_k` / `iq*` / `f16` 重み                                               | Forward 時に `unsupported tensor type` |
+| block size             | **32**                                                                             | `THEIA_BLOCK_SIZE = 32`                |
+| context                | **512**                                                                            | `THEIA_MAX_CONTEXT_TOKENS = 512`       |
+| tokenizer              | `tokenizer.ggml.model = qwen3`（BPE）、`<\|mask\|>` id 151669                      | `bpe.rs` / `tokenizer.rs`              |
+| 特殊トークン           | `<\|im_start\|>` 151644 / `<\|im_end\|>` 151645 / bos·pad `<\|endoftext\|>` 151643 | `tokenizer_config.json`                |
+| attention.key_length   | **128 を明示**（省略すると 64 が黙って使われる）                                   | `dllm.rs:54-67`                        |
+| output.weight          | `tie_word_embeddings=true` なら書かない                                            | `convert_dllm.py:186-189`              |
+| chat_template          | `convert_dllm.py` は書かない（任意）。Theia は自前構築                             | 同スクリプト                           |
 
 GGUF メタデータは **architecture 前置き**: `qwen3-dllm.block_count` 等。
 tokenizer キーは非前置き: `tokenizer.ggml.*`。
@@ -62,7 +62,13 @@ tokenizer キーは非前置き: `tokenizer.ggml.*`。
 
 ## 5. 検証ゲート
 
+> **現状**: 以下はゲートの「定義」であり、CLI は定義の存在と JSON スキーマ（spec / artifact）
+> のみを検査する。C/T/G の実計測（loss、ECE、GGUF ロード、SHA 実ファイル照合など）は
+> まだ実行されない。`model.json` / `artifact.json` の revision / sha256 もプレースホルダで、
+> 実 pin に差し替えるまで G0 の実検証は成立しない。
+
 ### 変換直後 (C)
+
 - C1 forward loss が有限、`maskable_mask` 外は 0
 - C2 `p_mask = 1-α(t)`、Linear で `p_mask=t`、`w≈1/t`
 - C3 BD3LM は現在ブロック内のみ、履歴 clean、block=32
@@ -72,6 +78,7 @@ tokenizer キーは非前置き: `tokenizer.ggml.*`。
 - C7 EOS / mask token の扱い
 
 ### Theia 契約 (T)
+
 - T1 `tokenProbs.length === op.text の token 数`（現在 node が未付与 → 実装対象）
 - T2 `geomean ≥ confidence` なら自己申告採用
 - T3 同一 snapshot で決定的（`id` は `randomUUID()` なので除外）
@@ -80,6 +87,7 @@ tokenizer キーは非前置き: `tokenizer.ggml.*`。
 - T6 node delta が `isTheiaDelta` を通る
 
 ### GGUF 後 (G)
+
 - G0 pin の SHA-256 / サイズ一致
 - G1 `architecture()` 期待値、`tensor_count() > 0`
 - G2 **`token_id('<|mask|>') === 151669`**（`new Model()` は tokenizer エラーを飲み込むため必須）

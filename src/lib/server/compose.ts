@@ -85,7 +85,11 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
     const replicas = parseBounded(env.THEIA_CROWD_REPLICAS, 1, 4);
     const pollIntervalMs = parseBounded(env.THEIA_CROWD_POLL_MS, 1, 60_000);
     const maxPollIntervalMs = parseBounded(env.THEIA_CROWD_MAX_POLL_MS, 1, 60_000);
-    if (pollIntervalMs !== undefined && maxPollIntervalMs !== undefined && maxPollIntervalMs < pollIntervalMs) {
+    if (
+      pollIntervalMs !== undefined &&
+      maxPollIntervalMs !== undefined &&
+      maxPollIntervalMs < pollIntervalMs
+    ) {
       throw new Error('crowd_config_invalid');
     }
     const crowd = new CrowdInference({

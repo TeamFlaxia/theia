@@ -21,15 +21,22 @@ describe('nextPollDelay', () => {
 });
 
 describe('combineSignals', () => {
-  it('aborts when any parent aborts and stops listening after clear', () => {
+  it('aborts when any parent aborts', () => {
     const a = new AbortController();
     const b = new AbortController();
     const combined = combineSignals(a.signal, b.signal);
     b.abort();
     assert.equal(combined.signal.aborted, true);
     combined.clear();
+  });
+
+  it('stops listening after clear', () => {
+    const a = new AbortController();
+    const b = new AbortController();
+    const combined = combineSignals(a.signal, b.signal);
+    combined.clear();
     a.abort();
-    assert.equal(combined.signal.aborted, true);
+    assert.equal(combined.signal.aborted, false);
   });
 
   it('handles an already-aborted parent', () => {

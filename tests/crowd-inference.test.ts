@@ -20,7 +20,10 @@ function adapter(fetchImpl: FetchImpl, overrides: Record<string, unknown> = {}):
 }
 
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
 }
 
 async function collect(
@@ -117,6 +120,24 @@ describe('CrowdInference polling', () => {
     };
     const events = await collect(adapter(fetchImpl), controller.signal);
     assert.deepEqual(events, []);
+  });
+});
+
+describe('CrowdInference terminal errors', () => {
+  it('fails immediately on a failed task instead of retrying to the deadline', async () => {
+    let polls = 0;
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_fail' });
+      polls += 1;
+      return json({ status: 'failed', error: 'permanent' });
+    };
+    const started = Date.now();
+    await assert.rejects(
+      () => collect(adapter(fetchImpl, { timeoutMs: 5000 })),
+      /crowd_unavailable/,
+    );
+    assert.equal(polls, 1);
+    assert.ok(Date.now() - started < 1000);
   });
 });
 
