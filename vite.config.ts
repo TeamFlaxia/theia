@@ -2,7 +2,7 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import type { Connect } from 'vite';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { sendWebResponse, toWebRequest } from './server/http-adapter.ts';
 import { createDeps } from './src/lib/server/compose.ts';
 import { handleApi } from './src/lib/server/handler.ts';
@@ -11,6 +11,8 @@ import { handleApi } from './src/lib/server/handler.ts';
  * `npm run dev` / `npm run preview` だけで /api も動かすためのミドルウェア。
  * Cloudflare の wrangler を使わず、Pages Functions と同じ handler を叩ける。
  */
+let deps = createDeps(process.env);
+
 function apiMiddleware(
   req: Connect.IncomingMessage,
   res: import('node:http').ServerResponse,
@@ -26,7 +28,7 @@ function apiMiddleware(
     try {
       const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
       const request = await toWebRequest(req, origin, res);
-      const response = await handleApi(request, createDeps(process.env));
+      const response = await handleApi(request, deps);
       await sendWebResponse(res, response);
     } catch {
       if (res.headersSent || res.writableEnded) {
@@ -52,7 +54,10 @@ function theiaApi(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  deps = createDeps({ ...process.env, ...fileEnv } as NodeJS.ProcessEnv);
+  return {
   plugins: [
     // SvelteKit 3 takes its config here; svelte.config.js is no longer read.
     theiaApi(),
@@ -69,4 +74,5 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: { port: 3100 },
+  };
 });

@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -24,6 +23,31 @@ async function readBody(req: IncomingMessage): Promise<Uint8Array> {
     chunks.push(buffer);
   }
   return new Uint8Array(Buffer.concat(chunks));
+}
+
+/** Host ヘッダを検証して origin を作る。不正ならローカル既定に落とす。 */
+export function originFrom(req: IncomingMessage, port: number): string {
+  const host = req.headers.host;
+  if (typeof host !== 'string' || !/^[A-Za-z0-9.:[\]-]+$/.test(host) || host.length > 255) {
+    return `http://localhost:${port}`;
+  }
+  return `http://${host}`;
+}
+
+/** drain を待つが、切断・エラーでも必ず戻る。 */
+function waitDrain(res: ServerResponse): Promise<void> {
+  if (res.destroyed) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      res.off('error', done);
+      resolve();
+    };
+    res.once('drain', done);
+    res.once('close', done);
+    res.once('error', done);
+  });
 }
 
 /** Node の IncomingMessage を Web 標準の Request に変換する。 */
@@ -74,7 +98,7 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
   }
 
   if (!response.body) {
-    if (!res.writableEnded) res.end();
+    if (!res.writableEnded && !res.destroyed) res.end();
     return;
   }
 
@@ -83,9 +107,11 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value && !res.destroyed) {
-        if (!res.write(Buffer.from(value))) await once(res, 'drain');
+      if (res.destroyed) {
+        await reader.cancel().catch(() => undefined);
+        break;
       }
+      if (value && !res.write(Buffer.from(value))) await waitDrain(res);
     }
   } catch (error) {
     await reader.cancel().catch(() => undefined);

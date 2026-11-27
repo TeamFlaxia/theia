@@ -17,6 +17,7 @@ export interface TheiaEnv {
   THEIA_CROWD_POLL_MS?: string;
   THEIA_CROWD_MAX_POLL_MS?: string;
   THEIA_CROWD_TIMEOUT_MS?: string;
+  THEIA_CROWD_FIRST_EVENT_MS?: string;
 }
 
 export interface TheiaDeps {
@@ -26,6 +27,8 @@ export interface TheiaDeps {
   allowedOrigin?: string;
   /** Crowd を要求したが使えない場合の固定コード（内部情報は含めない）。 */
   degradedReason?: string;
+  /** 実行時に fallback した理由（最新のリクエストが更新する）。 */
+  runtimeReason?: string;
 }
 
 export const THEIA_VERSION = '0.1.0';
@@ -61,7 +64,10 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
     inference: demo,
     requestedMode,
     version: THEIA_VERSION,
-    allowedOrigin: env.THEIA_ALLOWED_ORIGIN?.trim() || undefined,
+    allowedOrigin:
+      env.THEIA_ALLOWED_ORIGIN === undefined
+        ? undefined
+        : env.THEIA_ALLOWED_ORIGIN.trim() || 'https://invalid.local',
   };
 
   if (requestedMode !== 'crowd') return base;
@@ -92,8 +98,13 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
       pollIntervalMs,
       maxPollIntervalMs,
       timeoutMs: parseBounded(env.THEIA_CROWD_TIMEOUT_MS, 1, 3_600_000),
+      firstEventTimeoutMs: parseBounded(env.THEIA_CROWD_FIRST_EVENT_MS, 1, 3_600_000),
     });
-    return { ...base, inference: new FallbackInference(crowd, demo) };
+    const result: TheiaDeps = { ...base, inference: demo };
+    result.inference = new FallbackInference(crowd, demo, (reason) => {
+      result.runtimeReason = reason;
+    });
+    return result;
   } catch {
     return { ...base, degradedReason: 'crowd_config_invalid' };
   }

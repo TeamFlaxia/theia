@@ -11,11 +11,9 @@ function parseSse(body: string): StreamEvent[] {
     .split('\n\n')
     .map((chunk) => chunk.trim())
     .filter(Boolean)
-    .map((chunk) => {
-      const line = chunk.split('\n').find((item) => item.startsWith('data:'));
-      assert.ok(line, 'each SSE event must have a data line');
-      return JSON.parse(line.slice(5).trim()) as StreamEvent;
-    });
+    .map((chunk) => chunk.split('\n').find((item) => item.startsWith('data:')))
+    .filter((line): line is string => Boolean(line))
+    .map((line) => JSON.parse(line.slice(5).trim()) as StreamEvent);
 }
 
 describe('GET /api/health', () => {

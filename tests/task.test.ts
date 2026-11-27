@@ -71,6 +71,25 @@ describe('extractMeta', () => {
     assert.equal(({} as any).polluted, undefined);
   });
 
+  it('deduplicates node ids so keyed UI lists cannot crash', () => {
+    const meta = extractMeta(
+      { nodes: [{ id: 'dup' }, { id: 'dup' }, { id: 'dup' }] },
+      'm',
+    );
+    assert.equal(new Set(meta.nodes.map((node) => node.id)).size, meta.nodes.length);
+  });
+
+  it('reads SDK 0.8.0 result fields when result.swarm is absent', () => {
+    const meta = extractMeta(
+      { expertCount: 3, nodes: [{ nodeId: 'n1', confidence: 0.8 }], steps: 8, mergeRule: 'poe' },
+      'm',
+    );
+    assert.equal(meta.paths, 3);
+    assert.equal(meta.nodes[0].id, 'n1');
+    assert.equal(meta.merge.rule, 'poe');
+    assert.equal(meta.notice, undefined);
+  });
+
   it('drops the fallback notice when real stats are provided', () => {
     const meta = extractMeta(
       { swarm: { paths: 2, nodes: [{ id: 'a', confidence: 0.9 }], merge: { steps: [{ step: 1 }] } } },

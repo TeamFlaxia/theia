@@ -9,7 +9,9 @@ function parseSse(body: string): StreamEvent[] {
     .split('\n\n')
     .map((chunk) => chunk.trim())
     .filter(Boolean)
-    .map((chunk) => JSON.parse(chunk.split('\n').find((line) => line.startsWith('data:'))!.slice(5).trim()));
+    .map((chunk) => chunk.split('\n').find((line) => line.startsWith('data:')))
+    .filter((line): line is string => Boolean(line))
+    .map((line) => JSON.parse(line.slice(5).trim()));
 }
 
 function chat(origin = 'https://app.example.com'): Request {

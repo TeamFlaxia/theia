@@ -50,7 +50,19 @@ export function isSafeTaskId(value: unknown): value is string {
 }
 
 /** クライアントへ返すエラーは固定コードのみ。内部 URL / stack / 上流本文は出さない。 */
+const ERROR_CODES = ['crowd_unavailable', 'internal_error'] as const;
+
 export function sanitizeError(error: unknown, mode?: 'demo' | 'crowd'): string {
+  try {
+    if (error && typeof error === 'object' && 'code' in error) {
+      const code = (error as { code?: unknown }).code;
+      if (typeof code === 'string' && ERROR_CODES.includes(code as (typeof ERROR_CODES)[number])) {
+        return code;
+      }
+    }
+  } catch {
+    return 'internal_error';
+  }
   let name: unknown;
   try {
     name = error && typeof error === 'object' ? (error as { name?: unknown }).name : undefined;

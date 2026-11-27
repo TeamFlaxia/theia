@@ -12,10 +12,12 @@ import { extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDeps } from '../src/lib/server/compose.ts';
 import { handleApi } from '../src/lib/server/handler.ts';
-import { sendWebResponse, toWebRequest } from './http-adapter.ts';
+import { originFrom, sendWebResponse, toWebRequest } from './http-adapter.ts';
 
 const PORT = Number(process.env.PORT ?? 3100);
 const ROOT = fileURLToPath(new URL('../dist/', import.meta.url));
+// 1 プロセスで 1 つの deps を共有し、health が実行時の fallback を観測できるようにする。
+const deps = createDeps(process.env);
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -73,7 +75,7 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const request = await toWebRequest(req, origin, res);
-      const response = await handleApi(request, createDeps(process.env));
+      const response = await handleApi(request, deps);
       await sendWebResponse(res, response);
       return;
     }

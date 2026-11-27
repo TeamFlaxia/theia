@@ -14,10 +14,16 @@ export class FallbackInference implements InferencePort {
   private streamStarted = false;
   private readonly primary: InferencePort;
   private readonly fallback: InferencePort;
+  private readonly onStatus?: (reason?: string) => void;
 
-  constructor(primary: InferencePort, fallback: InferencePort) {
+  constructor(
+    primary: InferencePort,
+    fallback: InferencePort,
+    onStatus?: (reason?: string) => void,
+  ) {
     this.primary = primary;
     this.fallback = fallback;
+    this.onStatus = onStatus;
     this.currentMode = primary.mode;
   }
 
@@ -39,17 +45,16 @@ export class FallbackInference implements InferencePort {
       for await (const event of this.primary.stream(request, signal)) {
         started = true;
         this.currentMode = this.primary.mode;
+        this.onStatus?.(undefined);
         if (event.type === 'done' || event.type === 'error') finished = true;
-        yield event.type === 'meta'
-          ? { type: 'meta', meta: { ...event.meta, model: this.primary.model } }
-          : event;
+        yield event;
         if (finished) break;
       }
       this.currentMode = this.primary.mode;
       return;
     } catch (error) {
       if (signal.aborted || finished) return;
-      const reason = sanitizeError(error);
+      const reason = sanitizeError(error, this.primary.mode);
 
       if (started) {
         this.currentMode = this.primary.mode;
@@ -58,6 +63,7 @@ export class FallbackInference implements InferencePort {
       }
 
       this.currentMode = this.fallback.mode;
+      this.onStatus?.(reason);
       for await (const event of this.fallback.stream(request, signal)) {
         if (event.type === 'meta') {
           yield {

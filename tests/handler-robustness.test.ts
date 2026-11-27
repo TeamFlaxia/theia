@@ -39,7 +39,9 @@ function events(body: string): StreamEvent[] {
     .split('\n\n')
     .map((chunk) => chunk.trim())
     .filter(Boolean)
-    .map((chunk) => JSON.parse(chunk.split('\n').find((line) => line.startsWith('data:'))!.slice(5).trim()));
+    .map((chunk) => chunk.split('\n').find((line) => line.startsWith('data:')))
+    .filter((line): line is string => Boolean(line))
+    .map((line) => JSON.parse(line.slice(5).trim()));
 }
 
 const validBody = JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] });
@@ -169,7 +171,7 @@ describe('handler hardening', () => {
     assert.ok(!body.includes('10.0.0.5'));
     const parsed = events(body);
     assert.equal(parsed[0].type, 'error');
-    if (parsed[0].type === 'error') assert.equal(parsed[0].message, 'crowd_unavailable');
+    if (parsed[0].type === 'error') assert.equal(parsed[0].message, 'internal_error');
   });
 
   it('rejects application/jsonp and rejects unsafe conversation ids', async () => {
@@ -213,7 +215,9 @@ describe('handler hardening', () => {
         },
       }),
     );
-    const lines = (await response.text()).split('\n\n').filter(Boolean);
+    const lines = (await response.text())
+      .split('\n\n')
+      .filter((chunk) => chunk.startsWith('data:'));
     assert.equal(lines.length, 2);
     assert.equal(JSON.parse(lines[0].slice(6)).token, 'a\nb\n\nc');
   });

@@ -94,7 +94,7 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
       const send = (event: StreamEvent) => {
         const safe: StreamEvent =
           event.type === 'error'
-            ? { type: 'error', message: sanitizeError(new Error('upstream'), deps.inference.mode) }
+            ? { type: 'error', message: sanitizeError({ code: event.message }) }
             : event;
         try {
           controller.enqueue(encoder.encode(sse(safe)));
@@ -103,7 +103,18 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
         }
       };
 
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
       try {
+        // SSE コメントで接続を即通知し、生成中のアイドル切断を防ぐ。
+        controller.enqueue(encoder.encode(': connected\n\n'));
+        heartbeat = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(': ping\n\n'));
+          } catch {
+            // client gone
+          }
+        }, 15_000);
+
         for await (const event of deps.inference.stream(chatRequest, abort.signal)) {
           if (abort.signal.aborted) break;
           send(event);
@@ -114,6 +125,7 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
           send({ type: 'error', message: sanitizeError(error, deps.inference.mode) });
         }
       } finally {
+        if (heartbeat) clearInterval(heartbeat);
         request.signal.removeEventListener('abort', onAbort);
         try {
           controller.close();
@@ -150,7 +162,6 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
 
   if (
     deps.allowedOrigin &&
-    origin &&
     origin !== deps.allowedOrigin &&
     request.method !== 'OPTIONS'
   ) {
@@ -173,7 +184,7 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
         mode: deps.requestedMode,
         inference: deps.inference.mode,
         degraded: deps.requestedMode === 'crowd' && deps.inference.mode !== 'crowd',
-        reason: deps.degradedReason,
+        reason: deps.degradedReason ?? deps.runtimeReason,
         model: deps.inference.model,
       },
       200,

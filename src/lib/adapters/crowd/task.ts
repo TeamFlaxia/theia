@@ -73,13 +73,33 @@ export function extractText(result: unknown): string {
 export function extractMeta(result: unknown, model: string): SwarmMeta {
   const meta = fallbackMeta(model);
   if (!isRecord(result)) return meta;
-  const source = result.swarm;
+  // SDK 0.8.0 は result.swarm を返さない。新しい result フィールドを優先する。
+  const source = isRecord(result.swarm)
+    ? result.swarm
+    : {
+        paths: result.expertCount,
+        nodes: result.nodes,
+        steps: result.steps,
+        merge: { rule: result.mergeRule },
+      };
   if (!isRecord(source)) return meta;
 
   const paths = clampInt(source.paths, 1, 64, 1);
   const nodesRaw = Array.isArray(source.nodes) ? source.nodes.slice(0, MAX_NODES) : [];
-  const nodes: SwarmNode[] = nodesRaw.filter(isRecord).map((node, index) => ({
-    id: typeof node.id === 'string' ? node.id.slice(0, 64) : `node-${index + 1}`,
+  const usedIds = new Set<string>();
+  const nodes: SwarmNode[] = nodesRaw.filter(isRecord).map((node, index) => {
+    const baseId =
+      typeof node.id === 'string' && node.id.length > 0
+        ? node.id.slice(0, 64)
+        : typeof node.nodeId === 'string' && node.nodeId.length > 0
+          ? node.nodeId.slice(0, 64)
+          : `node-${index + 1}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) id = `${baseId}-${suffix++}`.slice(0, 64);
+    usedIds.add(id);
+    return {
+    id,
     label: typeof node.label === 'string' ? node.label.slice(0, 64) : `node-${index + 1}`,
     region: typeof node.region === 'string' ? node.region.slice(0, 16) : undefined,
     weight: clampNumber(node.weight, 0, 1, 1 / Math.max(1, nodesRaw.length)),
@@ -88,7 +108,8 @@ export function extractMeta(result: unknown, model: string): SwarmMeta {
       ? (node.status as SwarmNodeStatus)
       : 'idle',
     latencyMs: clampInt(node.latencyMs, 0, 600_000, 0),
-  }));
+    };
+  });
   const mergeRaw = isRecord(source.merge) ? source.merge : {};
   const rule = RULES.includes(mergeRaw.rule as MergeRule)
     ? (mergeRaw.rule as MergeRule)
