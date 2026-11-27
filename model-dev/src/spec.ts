@@ -1,20 +1,32 @@
 /**
- * model-dev の確定仕様を機械可読にしたもの。
- *
- * ここに書かれる値は SPEC.md と 1:1 で対応する。実行環境に依存せず、
- * Node / ブラウザ / CI のどこでも同じ検証が走るように純関数だけを置く。
+ * model-dev の確定仕様（SPEC.md と 1:1）。
+ * 実行環境に依存せず、Node / CI のどこでも同じ検証が走る純関数だけを置く。
  */
 
 export const DLLM_ARCHITECTURE = 'qwen3-dllm' as const;
 export const LORA_ARCHITECTURE = 'qwen3-dllm-lora' as const;
+export const CONVERT_AR_TOOL = 'dllm/pipelines/a2d/convert.py' as const;
+export const CONVERT_GGUF_TOOL = '../friedflaxia/tools/convert_dllm.py' as const;
+export const SFT_TOOL = 'examples/a2d/bd3lm/sft.py' as const;
+export const CHECK_TOOL = 'model-dev/scripts/check.mjs' as const;
+
 export const BLOCK_SIZE = 32;
 export const CONTEXT_TOKENS = 512;
 export const MASK_TOKEN_ID = 151669;
+export const IM_START_ID = 151644;
+export const IM_END_ID = 151645;
+export const BOS_PAD_ID = 151643;
+export const ATTENTION_KEY_LENGTH = 128;
+export const GLOBAL_BATCH = 2048;
 export const ONE_GIB = 1_073_741_824;
+export const SIZE_TARGET_MIN = 375_809_638; // 0.35 GiB
+export const SIZE_TARGET_MAX = 912_680_550; // 0.85 GiB
 
-/** wasm にデコーディングカーネルが存在する量子化。 */
-export const SUPPORTED_QUANTS = ['q4_0', 'q4_1', 'q6_k', 'q8_0'] as const;
-export type SupportedQuant = (typeof SUPPORTED_QUANTS)[number];
+/** convert_dllm.py が実際に生成できる量子化。 */
+export const EMIT_QUANTS = ['q4_0', 'q8_0'] as const;
+/** wasm がデコードできる量子化（生成はできないものを含む）。 */
+export const DECODE_QUANTS = ['q4_0', 'q4_1', 'q6_k', 'q8_0'] as const;
+export type EmitQuant = (typeof EMIT_QUANTS)[number];
 
 export const GATE_IDS = [
   'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7',
@@ -26,22 +38,22 @@ export interface ModelSpec {
   id: string;
   source: { repo: string; revision: string };
   conversion: {
-    arTool: string;
-    ggufTool: string;
     architecture: typeof DLLM_ARCHITECTURE;
-    quant: SupportedQuant;
+    quant: EmitQuant;
     tokenizerModel: 'qwen3';
-    maskTokenId: number;
     attentionKeyLength: number;
     tieWordEmbeddings: boolean;
   };
+  tokens: { mask: number; imStart: number; imEnd: number; bosPad: number };
   training: {
     method: 'sft-only';
     responseOnly: boolean;
     lossWeightType: 'scheduler';
     lossNormType: 'token';
+    lossWeightFormula: string;
     timeEpsilon: number;
     rightShiftLogits: boolean;
+    appendEOSBlock: boolean;
     maxLength: number;
     blockSize: number;
     attentionBackend: 'sdpa' | 'flex_attention';
@@ -49,12 +61,11 @@ export interface ModelSpec {
     epochs: number;
     cosine: boolean;
     warmupRatio: number;
+    globalBatch: number;
+    bf16: boolean;
   };
-  runtime: {
-    blockSize: number;
-    contextTokens: number;
-    maxBytes: number;
-  };
+  runtime: { blockSize: number; contextTokens: number; maxBytes: number };
+  sizeTarget: { minBytes: number; maxBytes: number };
   gates: readonly string[];
 }
 
@@ -68,80 +79,97 @@ export interface PinnedArtifact {
   maxBytes: number;
 }
 
-export type Validation =
-  | { ok: true; value: ModelSpec }
-  | { ok: false; errors: string[] };
+export interface CommandStep {
+  id: string;
+  cwd: string;
+  argv: readonly string[];
+  /** 表示用。argv から組み立てる。 */
+  command: string;
+  gate: string;
+}
 
+export type Validation = { ok: true; value: ModelSpec } | { ok: false; errors: string[] };
 export type ArtifactValidation =
   | { ok: true; value: PinnedArtifact }
   | { ok: false; errors: string[] };
+export type PinValidation = { ok: true } | { ok: false; errors: string[] };
 
-const ID = /^[a-z][a-z0-9-]{1,31}$/;
+const ID = /^[a-z][a-z0-9._-]{1,63}$/;
+const HF_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const REVISION = /^[0-9a-f]{40}$/;
+const FILE = /^[A-Za-z0-9_.-]+\.gguf$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isHex(value: unknown, length: number): boolean {
+  return typeof value === 'string' && new RegExp(`^[0-9a-f]{${length}}$`).test(value);
 }
 
 export function validateSpec(input: unknown): Validation {
   const errors: string[] = [];
   if (!isRecord(input)) return { ok: false, errors: ['spec must be an object'] };
 
-  const id = input.id;
-  if (typeof id !== 'string' || !ID.test(id)) errors.push('id must match ^[a-z][a-z0-9-]{1,31}$');
+  if (typeof input.id !== 'string' || !ID.test(input.id)) errors.push('id is invalid');
 
   const source = input.source;
   if (!isRecord(source)) {
     errors.push('source must be an object');
   } else {
-    if (typeof source.repo !== 'string' || source.repo.length === 0) errors.push('source.repo is required');
-    if (typeof source.revision !== 'string' || !REVISION.test(source.revision)) {
-      errors.push('source.revision must be a 40-hex git commit');
-    }
+    if (typeof source.repo !== 'string' || !HF_REPO.test(source.repo)) errors.push('source.repo must be owner/name');
+    if (!isHex(source.revision, 40)) errors.push('source.revision must be a 40-hex git commit');
   }
 
   const conversion = input.conversion;
   if (!isRecord(conversion)) {
     errors.push('conversion must be an object');
   } else {
-    if (typeof conversion.arTool !== 'string' || !conversion.arTool.includes('convert.py')) {
-      errors.push('conversion.arTool must point to dllm/pipelines/a2d/convert.py');
+    if (conversion.architecture !== DLLM_ARCHITECTURE) errors.push(`architecture must be ${DLLM_ARCHITECTURE}`);
+    if (typeof conversion.quant !== 'string' || !EMIT_QUANTS.includes(conversion.quant as EmitQuant)) {
+      errors.push(`quant must be one of ${EMIT_QUANTS.join(', ')}`);
     }
-    if (typeof conversion.ggufTool !== 'string' || !conversion.ggufTool.includes('convert_dllm.py')) {
-      errors.push('conversion.ggufTool must point to tools/convert_dllm.py');
-    }
-    if (conversion.architecture !== DLLM_ARCHITECTURE) {
-      errors.push(`conversion.architecture must be ${DLLM_ARCHITECTURE}`);
-    }
-    if (typeof conversion.quant !== 'string' || !SUPPORTED_QUANTS.includes(conversion.quant as SupportedQuant)) {
-      errors.push(`conversion.quant must be one of ${SUPPORTED_QUANTS.join(', ')}`);
-    }
-    if (conversion.tokenizerModel !== 'qwen3') errors.push("conversion.tokenizerModel must be 'qwen3'");
-    if (conversion.maskTokenId !== MASK_TOKEN_ID) errors.push(`conversion.maskTokenId must be ${MASK_TOKEN_ID}`);
-    if (conversion.attentionKeyLength !== 128) errors.push('conversion.attentionKeyLength must be 128');
-    if (conversion.tieWordEmbeddings !== true) errors.push('conversion.tieWordEmbeddings must be true');
+    if (conversion.tokenizerModel !== 'qwen3') errors.push("tokenizerModel must be 'qwen3'");
+    if (conversion.attentionKeyLength !== ATTENTION_KEY_LENGTH) errors.push(`attentionKeyLength must be ${ATTENTION_KEY_LENGTH}`);
+    if (conversion.tieWordEmbeddings !== true) errors.push('tieWordEmbeddings must be true');
+  }
+
+  const tokens = input.tokens;
+  if (!isRecord(tokens)) {
+    errors.push('tokens must be an object');
+  } else {
+    if (tokens.mask !== MASK_TOKEN_ID) errors.push(`tokens.mask must be ${MASK_TOKEN_ID}`);
+    if (tokens.imStart !== IM_START_ID) errors.push(`tokens.imStart must be ${IM_START_ID}`);
+    if (tokens.imEnd !== IM_END_ID) errors.push(`tokens.imEnd must be ${IM_END_ID}`);
+    if (tokens.bosPad !== BOS_PAD_ID) errors.push(`tokens.bosPad must be ${BOS_PAD_ID}`);
   }
 
   const training = input.training;
   if (!isRecord(training)) {
     errors.push('training must be an object');
   } else {
-    if (training.method !== 'sft-only') errors.push("training.method must be 'sft-only'");
-    if (training.responseOnly !== true) errors.push('training.responseOnly must be true');
-    if (training.lossWeightType !== 'scheduler') errors.push("training.lossWeightType must be 'scheduler'");
-    if (training.lossNormType !== 'token') errors.push("training.lossNormType must be 'token'");
-    if (training.timeEpsilon !== 1e-3) errors.push('training.timeEpsilon must be 1e-3');
-    if (training.rightShiftLogits !== false) errors.push('training.rightShiftLogits must be false');
-    if (training.maxLength !== 512) errors.push('training.maxLength must be 512');
-    if (training.blockSize !== BLOCK_SIZE) errors.push('training.blockSize must be 32');
-    if (training.attentionBackend !== 'sdpa' && training.attentionBackend !== 'flex_attention') {
-      errors.push("training.attentionBackend must be 'sdpa' or 'flex_attention'");
+    if (training.method !== 'sft-only') errors.push("method must be 'sft-only'");
+    if (training.responseOnly !== true) errors.push('responseOnly must be true');
+    if (training.lossWeightType !== 'scheduler') errors.push("lossWeightType must be 'scheduler'");
+    if (training.lossNormType !== 'token') errors.push("lossNormType must be 'token'");
+    if (typeof training.lossWeightFormula !== 'string' || !training.lossWeightFormula.includes("1-α")) {
+      errors.push('lossWeightFormula must describe -(α\'(t)/(1-α(t)+1e-6))');
     }
-    if (training.learningRate !== 1e-4) errors.push('training.learningRate must be 1e-4');
-    if (training.epochs !== 10) errors.push('training.epochs must be 10');
-    if (training.cosine !== true) errors.push('training.cosine must be true');
-    if (training.warmupRatio !== 0.1) errors.push('training.warmupRatio must be 0.1');
+    if (training.timeEpsilon !== 1e-3) errors.push('timeEpsilon must be 1e-3');
+    if (training.rightShiftLogits !== false) errors.push('rightShiftLogits must be false');
+    if (training.appendEOSBlock !== true) errors.push('appendEOSBlock must be true');
+    if (training.maxLength !== 512) errors.push('maxLength must be 512');
+    if (training.blockSize !== BLOCK_SIZE) errors.push('blockSize must be 32');
+    if (training.attentionBackend !== 'sdpa' && training.attentionBackend !== 'flex_attention') {
+      errors.push("attentionBackend must be 'sdpa' or 'flex_attention'");
+    }
+    if (training.learningRate !== 1e-4) errors.push('learningRate must be 1e-4');
+    if (training.epochs !== 10) errors.push('epochs must be 10');
+    if (training.cosine !== true) errors.push('cosine must be true');
+    if (training.warmupRatio !== 0.1) errors.push('warmupRatio must be 0.1');
+    if (training.globalBatch !== GLOBAL_BATCH) errors.push(`globalBatch must be ${GLOBAL_BATCH}`);
+    if (training.bf16 !== true) errors.push('bf16 must be true');
   }
 
   const runtime = input.runtime;
@@ -155,12 +183,23 @@ export function validateSpec(input: unknown): Validation {
     }
   }
 
-  if (!Array.isArray(input.gates)) {
+  const sizeTarget = input.sizeTarget;
+  if (!isRecord(sizeTarget)) {
+    errors.push('sizeTarget must be an object');
+  } else {
+    if (sizeTarget.minBytes !== SIZE_TARGET_MIN || sizeTarget.maxBytes !== SIZE_TARGET_MAX) {
+      errors.push('sizeTarget must be 0.35..0.85 GiB');
+    }
+  }
+
+  const gates = input.gates;
+  if (!Array.isArray(gates)) {
     errors.push('gates must be an array');
   } else {
-    const missing = GATE_IDS.filter((gate) => !input.gates?.includes(gate));
+    if (new Set(gates).size !== gates.length) errors.push('gates contains duplicates');
+    const missing = GATE_IDS.filter((gate) => !gates.includes(gate));
     if (missing.length > 0) errors.push(`gates missing: ${missing.join(', ')}`);
-    const unknown = input.gates.filter((gate) => typeof gate !== 'string' || !GATE_IDS.includes(gate as (typeof GATE_IDS)[number]));
+    const unknown = gates.filter((gate) => typeof gate !== 'string' || !GATE_IDS.includes(gate as (typeof GATE_IDS)[number]));
     if (unknown.length > 0) errors.push(`gates unknown: ${unknown.join(', ')}`);
   }
 
@@ -172,48 +211,98 @@ export function validateArtifact(input: unknown): ArtifactValidation {
   if (!isRecord(input)) return { ok: false, errors: ['artifact must be an object'] };
 
   if (typeof input.modelId !== 'string' || !ID.test(input.modelId)) errors.push('modelId is invalid');
-  if (typeof input.repo !== 'string' || input.repo.length === 0) errors.push('repo is required');
-  if (typeof input.revision !== 'string' || !REVISION.test(input.revision)) errors.push('revision must be 40-hex');
-  if (typeof input.file !== 'string' || !input.file.endsWith('.gguf')) errors.push('file must be a .gguf name');
-  if (typeof input.sha256 !== 'string' || !SHA256.test(input.sha256)) errors.push('sha256 must be 64-hex');
+  if (typeof input.repo !== 'string' || !HF_REPO.test(input.repo)) errors.push('repo must be owner/name');
+  if (!isHex(input.revision, 40)) errors.push('revision must be 40-hex');
+  if (typeof input.file !== 'string' || !FILE.test(input.file)) errors.push('file must be a plain .gguf name');
+  if (!isHex(input.sha256, 64)) errors.push('sha256 must be 64-lowercase-hex');
   if (typeof input.maxBytes !== 'number' || !Number.isSafeInteger(input.maxBytes) || input.maxBytes <= 0 || input.maxBytes > ONE_GIB) {
     errors.push('maxBytes must be <= 1 GiB');
   }
-  if (typeof input.url !== 'string' || !input.url.includes(`/resolve/${String(input.revision)}/`)) {
-    errors.push('url must pin the immutable revision (/resolve/<40hex>/)');
+  if (typeof input.url === 'string') {
+    try {
+      const url = new URL(input.url);
+      const expected = `/${input.repo}/resolve/${input.revision}/${input.file}`;
+      if (url.protocol !== 'https:' || url.hostname !== 'huggingface.co') errors.push('url must be https://huggingface.co');
+      if (url.pathname !== expected) errors.push('url must be /<repo>/resolve/<rev>/<file>');
+      if (url.search || url.hash) errors.push('url must not contain query or fragment');
+    } catch {
+      errors.push('url must be a valid URL');
+    }
+  } else {
+    errors.push('url must be a string');
   }
 
-  return errors.length === 0 ? { ok: true, value: input as unknown as PinnedArtifact } : { ok: false, errors };
+  return errors.length === 0
+    ? { ok: true, value: input as unknown as PinnedArtifact }
+    : { ok: false, errors };
 }
 
-export interface CommandStep {
-  id: string;
-  command: string;
-  gate: string;
+export function validatePinned(spec: ModelSpec, artifact: PinnedArtifact): PinValidation {
+  const errors: string[] = [];
+  if (spec.id !== artifact.modelId) errors.push('artifact.modelId must equal spec.id');
+  if (spec.source.repo !== artifact.repo) errors.push('artifact.repo must equal spec.source.repo');
+  if (spec.source.revision !== artifact.revision) errors.push('artifact.revision must equal spec.source.revision');
+  if (artifact.maxBytes > spec.runtime.maxBytes || artifact.maxBytes > ONE_GIB) {
+    errors.push('artifact.maxBytes exceeds the runtime budget');
+  }
+  if (!artifact.file.includes(spec.conversion.quant)) errors.push('artifact.file must match the quant');
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
 }
 
-/** パイプラインを再現可能なコマンド列として展開する（実行はしない）。 */
 export function buildCommandPlan(spec: ModelSpec): CommandStep[] {
-  return [
+  const sftOut = `.models/sft/${spec.id}`;
+  const ggufOut = `dist/${spec.id}-${spec.conversion.quant}.gguf`;
+  const steps: Array<Omit<CommandStep, 'command'>> = [
     {
       id: 'convert-ar',
-      command: `python ${spec.conversion.arTool} --model_name_or_path ${spec.source.repo} --output_dir .models/a2d/${spec.id}`,
+      cwd: '.',
+      argv: [
+        'python3', CONVERT_AR_TOOL,
+        '--model_name_or_path', spec.source.repo,
+        '--revision', spec.source.revision,
+        '--output_dir', `.models/a2d/${spec.id}`,
+      ],
       gate: 'C5',
     },
     {
       id: 'sft',
-      command: `accelerate launch ${spec.conversion.arTool.replace('convert.py', 'sft.py')} --block_size ${spec.training.blockSize} --max_length ${spec.training.maxLength} --num_train_epochs ${spec.training.epochs}`,
+      cwd: '.',
+      argv: [
+        'accelerate', 'launch', SFT_TOOL,
+        '--block_size', String(spec.training.blockSize),
+        '--max_length', String(spec.training.maxLength),
+        '--num_train_epochs', String(spec.training.epochs),
+        '--learning_rate', String(spec.training.learningRate),
+        '--lr_scheduler_type', 'cosine',
+        '--warmup_ratio', String(spec.training.warmupRatio),
+        '--global_batch_size', String(spec.training.globalBatch),
+        '--bf16', String(spec.training.bf16),
+        '--output_dir', sftOut,
+      ],
       gate: 'C1,C2,C3,C4,C6,C7',
     },
     {
       id: 'convert-gguf',
-      command: `python3 ${spec.conversion.ggufTool} .models/a2d/${spec.id} dist/${spec.id}.gguf --quant ${spec.conversion.quant}`,
-      gate: 'G0,G1,G2,G3,G4,G5,G6',
+      cwd: '.',
+      argv: [
+        'python3', CONVERT_GGUF_TOOL, sftOut, ggufOut,
+        '--quant', spec.conversion.quant,
+        '--name', spec.id,
+      ],
+      gate: 'G1,G2,G3,G4,G5,G6',
+    },
+    {
+      id: 'pin-verify',
+      cwd: '.',
+      argv: ['node', CHECK_TOOL, 'model-dev/model.json'],
+      gate: 'G0',
     },
     {
       id: 'verify-contract',
-      command: `node model-dev/scripts/check.mjs model-dev/model.json`,
+      cwd: '.',
+      argv: ['node', CHECK_TOOL, 'model-dev/model.json', '--contract'],
       gate: 'T1,T2,T3,T4,T5,T6',
     },
   ];
+  return steps.map((step) => ({ ...step, command: step.argv.join(' ') }));
 }

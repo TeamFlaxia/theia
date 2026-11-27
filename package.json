@@ -12,6 +12,7 @@
     "build": "svelte-kit sync && vite build",
     "preview": "vite preview --port 3100",
     "typecheck": "svelte-kit sync && tsc --noEmit",
+    "validate:spec": "node --experimental-strip-types model-dev/scripts/check.mjs model-dev/model.json",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "test": "node --test --experimental-strip-types --test-concurrency=1 \"tests/**/*.test.ts\" \"model-dev/tests/**/*.test.ts\"",

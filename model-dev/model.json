@@ -5,33 +5,44 @@
     "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "conversion": {
-    "arTool": "dllm/pipelines/a2d/convert.py",
-    "ggufTool": "tools/convert_dllm.py",
     "architecture": "qwen3-dllm",
     "quant": "q4_0",
     "tokenizerModel": "qwen3",
-    "maskTokenId": 151669,
     "attentionKeyLength": 128,
     "tieWordEmbeddings": true
+  },
+  "tokens": {
+    "mask": 151669,
+    "imStart": 151644,
+    "imEnd": 151645,
+    "bosPad": 151643
   },
   "training": {
     "method": "sft-only",
     "responseOnly": true,
     "lossWeightType": "scheduler",
     "lossNormType": "token",
+    "lossWeightFormula": "-α'(t)/(1-α(t)+1e-6)",
     "timeEpsilon": 0.001,
     "rightShiftLogits": false,
+    "appendEOSBlock": true,
     "maxLength": 512,
     "blockSize": 32,
     "attentionBackend": "sdpa",
     "learningRate": 0.0001,
     "epochs": 10,
     "cosine": true,
-    "warmupRatio": 0.1
+    "warmupRatio": 0.1,
+    "globalBatch": 2048,
+    "bf16": true
   },
   "runtime": {
     "blockSize": 32,
     "contextTokens": 512,
+    "maxBytes": 912680550
+  },
+  "sizeTarget": {
+    "minBytes": 375809638,
     "maxBytes": 912680550
   },
   "gates": [

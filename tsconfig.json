@@ -19,6 +19,6 @@
     "types": ["$app/types", "@cloudflare/workers-types", "node"],
     "verbatimModuleSyntax": true
   },
-  "include": ["src/**/*", "functions/**/*", "server/**/*", "tests/**/*", "vite.config.ts"],
+  "include": ["src/**/*", "functions/**/*", "server/**/*", "tests/**/*", "model-dev/src/**/*", "model-dev/tests/**/*", "vite.config.ts"],
   "exclude": ["node_modules", "dist", ".svelte-kit"]
 }

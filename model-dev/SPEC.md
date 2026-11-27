@@ -9,8 +9,8 @@ GGUF として pin するまでの仕様。**モデル選択・品質比較は�
 | # | 段 | 入力 | 出力 | 実体 |
 |---|---|---|---|---|
 | 1 | AR→A2D | `Qwen3-<small>` (HF) | `a2d-qwen3` checkpoint | `dllm/pipelines/a2d/convert.py` |
-| 2 | SFT | A2D checkpoint + データ | diffusion checkpoint | `examples/a2d/bd3lm/sft.py` |
-| 3 | GGUF | diffusion checkpoint | `qwen3-dllm` GGUF | `TeamFlaxia/friedflaxia/tools/convert_dllm.py --quant q4_0` |
+| 2 | SFT | A2D checkpoint + データ | **`.models/sft/<id>`** | `examples/a2d/bd3lm/sft.py` |
+| 3 | GGUF | **SFT 出力** | `qwen3-dllm` GGUF | `../friedflaxia/tools/convert_dllm.py --quant q4_0` |
 | 4 | pin | GGUF + SHA-256 | Crowd 配置可能 | `model-manifest.json` + SDK id + Coordinator warm |
 | 5 | 配線 | pin | denoise fan-out + host reducer | Theia `CrowdInference` |
 
@@ -23,7 +23,8 @@ GGUF として pin するまでの仕様。**モデル選択・品質比較は�
 |---|---|---|
 | `general.architecture` | `qwen3-dllm` | `friedflaxia_wasm` / `lib.rs` |
 | LoRA adapter arch | `qwen3-dllm-lora` | `models/lora.rs` |
-| 量子化 | `q4_0`（第一）/ `q4_1` / `q6_k` / `q8_0` | `quant/` にカーネルあり |
+| 生成可能な量子化 | `q4_0` / `q8_0` | `convert_dllm.py --quant` の choices |
+| デコード可能な量子化 | `q4_0` / `q4_1` / `q6_k` / `q8_0` | `quant/` にカーネルあり |
 | 非対応 | `q5_0` / `q4_k` / `iq*` / `f16` 重み | Forward 時に `unsupported tensor type` |
 | block size | **32** | `THEIA_BLOCK_SIZE = 32` |
 | context | **512** | `THEIA_MAX_CONTEXT_TOKENS = 512` |
@@ -53,7 +54,7 @@ tokenizer キーは非前置き: `tokenizer.ggml.*`。
 
 ## 4. サイズ上限（1GB 以下）
 
-- 実ファイル target: **0.35〜0.85 GB**（Q4_0 なら 0.6B〜1.5B 級）
+- hard cap: **1 GiB**（`runtime.maxBytes`）、target: **0.35〜0.85 GiB**（Q4_0 なら 0.6B〜1.5B 級）
 - 理由: ロード時に JS ヒープ 1GB + wasm 線形メモリ 1GB のピーク、
   ダウンロード 120 秒（≈8.3 MB/s 必要）、manifest `maxBytes` の引き上げが必要。
 - pin 更新は 6 箇所を同一変更セットで:
