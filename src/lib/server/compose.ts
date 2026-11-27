@@ -1,4 +1,5 @@
 import { CrowdInference } from '../adapters/crowd/crowd-inference.ts';
+import { EnsembleInference } from '../adapters/crowd/ensemble-inference.ts';
 import { DemoInference } from '../adapters/local/demo-inference.ts';
 import { FallbackInference } from '../adapters/local/fallback-inference.ts';
 import type { InferencePort } from '../ports/inference.ts';
@@ -18,6 +19,10 @@ export interface TheiaEnv {
   THEIA_CROWD_MAX_POLL_MS?: string;
   THEIA_CROWD_TIMEOUT_MS?: string;
   THEIA_CROWD_FIRST_EVENT_MS?: string;
+  THEIA_ENSEMBLE?: string;
+  THEIA_ENSEMBLE_EXPERTS?: string;
+  THEIA_ENSEMBLE_MAX_ROUNDS?: string;
+  THEIA_CROWD_SUBSCRIBE?: string;
 }
 
 export interface TheiaDeps {
@@ -92,18 +97,30 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
     ) {
       throw new Error('crowd_config_invalid');
     }
-    const crowd = new CrowdInference({
-      baseUrl: crowdUrl,
-      apiKey: crowdKey,
-      model,
-      workload: env.THEIA_CROWD_WORKLOAD?.trim() || 'theia-inference',
-      allowedHosts: hosts,
-      replicas,
-      pollIntervalMs,
-      maxPollIntervalMs,
-      timeoutMs: parseBounded(env.THEIA_CROWD_TIMEOUT_MS, 1, 3_600_000),
-      firstEventTimeoutMs: parseBounded(env.THEIA_CROWD_FIRST_EVENT_MS, 1, 3_600_000),
-    });
+    const workload = env.THEIA_CROWD_WORKLOAD?.trim() || 'theia-inference';
+    const timeoutMs = parseBounded(env.THEIA_CROWD_TIMEOUT_MS, 1, 3_600_000);
+    const firstEventTimeoutMs = parseBounded(env.THEIA_CROWD_FIRST_EVENT_MS, 1, 3_600_000);
+    const shared = { baseUrl: crowdUrl, apiKey: crowdKey, model, workload, allowedHosts: hosts };
+    const ensemble = (env.THEIA_ENSEMBLE ?? '').trim().toLowerCase() === '1';
+    const crowd = ensemble
+      ? new EnsembleInference({
+          ...shared,
+          pollIntervalMs,
+          timeoutMs,
+          experts: env.THEIA_ENSEMBLE_EXPERTS?.split(',')
+            .map((expert) => expert.trim())
+            .filter(Boolean),
+          maxRounds: parseBounded(env.THEIA_ENSEMBLE_MAX_ROUNDS, 1, 128),
+        })
+      : new CrowdInference({
+          ...shared,
+          replicas,
+          pollIntervalMs,
+          maxPollIntervalMs,
+          timeoutMs,
+          firstEventTimeoutMs,
+          subscribe: (env.THEIA_CROWD_SUBSCRIBE ?? '').trim().toLowerCase() === '1',
+        });
     const result: TheiaDeps = { ...base, inference: demo };
     result.inference = new FallbackInference(crowd, demo, (reason) => {
       result.runtimeReason = reason;

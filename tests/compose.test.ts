@@ -43,6 +43,17 @@ describe('compose configuration', () => {
     assert.equal(deps.degradedReason, 'crowd_config_invalid');
   });
 
+  it('selects the host reducer when THEIA_ENSEMBLE=1', () => {
+    const deps = createDeps({
+      ...baseEnv,
+      THEIA_ENSEMBLE: '1',
+      THEIA_ENSEMBLE_EXPERTS: 'code,math',
+    });
+    assert.equal(deps.requestedMode, 'crowd');
+    assert.equal(deps.degradedReason, undefined);
+    assert.equal(deps.inference.model, 'theia-demo-2b');
+  });
+
   it('rejects out-of-range numeric settings instead of silently clamping', () => {
     const deps = createDeps({ ...baseEnv, THEIA_CROWD_REPLICAS: '100' });
     assert.equal(deps.inference.mode, 'demo');
