@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { nextPollDelay, withTimeout } from '../src/lib/adapters/crowd/poll.ts';
+import { combineSignals, nextPollDelay, withTimeout } from '../src/lib/adapters/crowd/poll.ts';
 
 describe('nextPollDelay', () => {
   it('starts fast and backs off to a cap', () => {
@@ -17,6 +17,27 @@ describe('nextPollDelay', () => {
     assert.equal(nextPollDelay(0, 0, 0), 1);
     assert.equal(nextPollDelay(0, Number.NaN, 600), 1);
     assert.equal(nextPollDelay(0, -10, 600), 1);
+  });
+});
+
+describe('combineSignals', () => {
+  it('aborts when any parent aborts and stops listening after clear', () => {
+    const a = new AbortController();
+    const b = new AbortController();
+    const combined = combineSignals(a.signal, b.signal);
+    b.abort();
+    assert.equal(combined.signal.aborted, true);
+    combined.clear();
+    a.abort();
+    assert.equal(combined.signal.aborted, true);
+  });
+
+  it('handles an already-aborted parent', () => {
+    const a = new AbortController();
+    a.abort();
+    const combined = combineSignals(a.signal, new AbortController().signal);
+    assert.equal(combined.signal.aborted, true);
+    combined.clear();
   });
 });
 

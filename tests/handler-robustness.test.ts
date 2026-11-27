@@ -151,6 +151,54 @@ describe('handler hardening', () => {
     assert.equal(denied.headers.get('access-control-allow-origin'), null);
   });
 
+  it('sanitizes an error event emitted by the inference port', async () => {
+    const response = await handleApi(
+      post(validBody),
+      deps({
+        inference: {
+          mode: 'crowd',
+          model: 'm',
+          async *stream() {
+            yield { type: 'error', message: 'Bearer sk-secret 10.0.0.5 /secret/path' };
+          },
+        },
+      }),
+    );
+    const body = await response.text();
+    assert.ok(!body.includes('sk-secret'));
+    assert.ok(!body.includes('10.0.0.5'));
+    const parsed = events(body);
+    assert.equal(parsed[0].type, 'error');
+    if (parsed[0].type === 'error') assert.equal(parsed[0].message, 'crowd_unavailable');
+  });
+
+  it('rejects application/jsonp and rejects unsafe conversation ids', async () => {
+    const wrong = await handleApi(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/jsonp' },
+        body: validBody,
+      }),
+      deps(),
+    );
+    assert.equal(wrong.status, 415);
+
+    const bad = await handleApi(
+      post(JSON.stringify({
+        messages: [{ role: 'user', content: 'hi' }],
+        conversationId: 'x'.repeat(129),
+      })),
+      deps(),
+    );
+    assert.equal(bad.status, 400);
+  });
+
+  it('returns 405 for a known path with the wrong method', async () => {
+    const response = await handleApi(new Request('http://localhost/api/chat'), deps());
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get('allow'), 'POST, OPTIONS');
+  });
+
   it('keeps SSE framing safe for tokens containing newlines', async () => {
     const response = await handleApi(
       post(validBody),

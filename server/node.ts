@@ -6,9 +6,9 @@
  * 同じ portable handler を呼んでいるだけ。
  */
 
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDeps } from '../src/lib/server/compose.ts';
 import { handleApi } from '../src/lib/server/handler.ts';
@@ -36,19 +36,29 @@ async function serveStatic(
   pathname: string,
 ): Promise<{ body: Buffer; type: string; cache: string }> {
   const decoded = decodeURIComponent(pathname);
-  const relative = decoded === '/' ? '/index.html' : decoded;
-  const safe = normalize(relative).replace(/^(\.\.[/\\])+/, '');
+  if (decoded.includes('\0')) throw new URIError('nul byte in path');
+  const safe = normalize(decoded === '/' ? '/index.html' : decoded);
   let filePath = join(ROOT, safe);
+  const root = await realpath(ROOT).catch(() => resolve(ROOT));
 
   try {
     const info = await stat(filePath);
     if (info.isDirectory()) filePath = join(filePath, 'index.html');
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' &&
+        (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
     // SPA fallback
     filePath = join(ROOT, 'index.html');
   }
 
-  const body = await readFile(filePath);
+  // シンボリックリンクで ROOT 外へ脱出しないことを明示的に検証する。
+  const target = await realpath(filePath).catch(() => resolve(filePath));
+  const rel = relative(root, target);
+  if (rel === '..' || rel.startsWith(`..${sep}`) || resolve(target) !== target) {
+    throw new URIError('path outside root');
+  }
+
+  const body = await readFile(target);
   return {
     body,
     type: MIME[extname(filePath)] ?? 'application/octet-stream',
@@ -61,7 +71,7 @@ const server = createServer(async (req, res) => {
     const origin = `http://${req.headers.host ?? `localhost:${PORT}`}`;
     const url = new URL(req.url ?? '/', origin);
 
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const request = await toWebRequest(req, origin, res);
       const response = await handleApi(request, createDeps(process.env));
       await sendWebResponse(res, response);
@@ -72,12 +82,19 @@ const server = createServer(async (req, res) => {
     res.statusCode = 200;
     res.setHeader('content-type', file.type);
     res.setHeader('cache-control', file.cache);
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('content-security-policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
     res.end(file.body);
   } catch (error) {
-    const malformed = error instanceof URIError;
-    res.statusCode = malformed ? 400 : 500;
+    if (res.headersSent || res.writableEnded) {
+      res.destroy();
+      return;
+    }
+    const malformed = error instanceof URIError || (error as { status?: number })?.status === 413;
+    res.statusCode = malformed ? (error as { status?: number })?.status ?? 400 : 500;
     res.setHeader('content-type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ error: malformed ? 'invalid_path' : 'internal_error' }));
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.end(JSON.stringify({ error: malformed ? 'invalid_request' : 'internal_error' }));
   }
 });
 

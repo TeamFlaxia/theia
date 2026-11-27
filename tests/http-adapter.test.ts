@@ -44,6 +44,15 @@ describe('toWebRequest', () => {
     assert.equal(request.signal.aborted, true);
   });
 
+  it('aborts when the response closes before it is finished', async () => {
+    const req = new FakeRequest();
+    const res = new FakeResponse();
+    const request = await toWebRequest(req as any, 'http://localhost:3100', res as any);
+    res.writableEnded = false;
+    res.emit('close');
+    assert.equal(request.signal.aborted, true);
+  });
+
   it('rejects a body larger than the shared limit', async () => {
     class Huge extends FakeRequest {
       async *[Symbol.asyncIterator]() {

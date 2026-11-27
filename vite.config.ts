@@ -1,60 +1,53 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
+import type { Connect } from 'vite';
 import { defineConfig, type Plugin } from 'vite';
 import { sendWebResponse, toWebRequest } from './server/http-adapter.ts';
 import { createDeps } from './src/lib/server/compose.ts';
 import { handleApi } from './src/lib/server/handler.ts';
 
 /**
- * `npm run dev` だけで /api も動かすためのミドルウェア。
- *
- * Cloudflare の `wrangler pages dev` を使わなくても、Pages Functions と
- * まったく同じ portable handler を叩ける。これもベンダーロックイン解除の
- * 一部（開発時に特定ベンダーの CLI を必須にしない）。
+ * `npm run dev` / `npm run preview` だけで /api も動かすためのミドルウェア。
+ * Cloudflare の wrangler を使わず、Pages Functions と同じ handler を叩ける。
  */
+function apiMiddleware(
+  req: Connect.IncomingMessage,
+  res: import('node:http').ServerResponse,
+  next: Connect.NextFunction,
+  label: string,
+): void {
+  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost:3100'}`);
+  if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
+    next();
+    return;
+  }
+  void (async () => {
+    try {
+      const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
+      const request = await toWebRequest(req, origin, res);
+      const response = await handleApi(request, createDeps(process.env));
+      await sendWebResponse(res, response);
+    } catch {
+      if (res.headersSent || res.writableEnded) {
+        res.destroy();
+        return;
+      }
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: `${label}_failed` }));
+    }
+  })();
+}
+
 function theiaApi(): Plugin {
   return {
-    name: 'theia-api-dev',
+    name: 'theia-api',
     configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (!req.url?.startsWith('/api/')) {
-          next();
-          return;
-        }
-        void (async () => {
-          try {
-            const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
-            const request = await toWebRequest(req, origin, res);
-            const response = await handleApi(request, createDeps(process.env));
-            await sendWebResponse(res, response);
-          } catch {
-            res.statusCode = 500;
-            res.setHeader('content-type', 'application/json; charset=utf-8');
-            res.end(JSON.stringify({ error: 'dev_api_failed' }));
-          }
-        })();
-      });
+      server.middlewares.use((req, res, next) => apiMiddleware(req, res, next, 'dev_api'));
     },
     configurePreviewServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (!req.url?.startsWith('/api/')) {
-          next();
-          return;
-        }
-        void (async () => {
-          try {
-            const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
-            const request = await toWebRequest(req, origin, res);
-            const response = await handleApi(request, createDeps(process.env));
-            await sendWebResponse(res, response);
-          } catch {
-            res.statusCode = 500;
-            res.setHeader('content-type', 'application/json; charset=utf-8');
-            res.end(JSON.stringify({ error: 'preview_api_failed' }));
-          }
-        })();
-      });
+      server.middlewares.use((req, res, next) => apiMiddleware(req, res, next, 'preview_api'));
     },
   };
 }
@@ -62,6 +55,7 @@ function theiaApi(): Plugin {
 export default defineConfig({
   plugins: [
     // SvelteKit 3 takes its config here; svelte.config.js is no longer read.
+    theiaApi(),
     sveltekit({
       adapter: adapter({
         pages: 'dist',
@@ -73,9 +67,6 @@ export default defineConfig({
       files: { assets: 'public' },
     }),
     tailwindcss(),
-    theiaApi(),
   ],
-  server: {
-    port: 3100,
-  },
+  server: { port: 3100 },
 });
