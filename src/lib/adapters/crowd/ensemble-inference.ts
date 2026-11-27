@@ -23,6 +23,8 @@ export interface EnsembleInferenceOptions {
   model?: string;
   workload?: string;
   experts?: string[];
+  /** T5 で LoRA expert が配布されるまで payload.expert は送らない。 */
+  sendExpert?: boolean;
   draft?: DraftCanvas;
   maxRounds?: number;
   steps?: number;
@@ -46,7 +48,7 @@ const DEFAULT_DRAFT: DraftCanvas = {
     { id: 's3', start: 16, end: 20 },
   ],
 };
-const MAX_RESPONSE_BYTES = 128_000;
+const MAX_RESPONSE_BYTES = 512_000;
 
 /**
  * Host-owned Delta Canvas を Crowd の `phase:'denoise'` タスクへ fan-out し、
@@ -62,6 +64,7 @@ export class EnsembleInference implements InferencePort {
   private readonly apiKey: string;
   private readonly workload: string;
   private readonly experts: string[];
+  private readonly sendExpert: boolean;
   private readonly draft: DraftCanvas;
   private readonly maxRounds: number;
   private readonly steps: number;
@@ -76,7 +79,9 @@ export class EnsembleInference implements InferencePort {
     this.model = options.model ?? 'qwen-dlm-4b';
     this.workload = options.workload ?? 'theia-inference';
     this.experts = options.experts && options.experts.length > 0 ? options.experts : ['base'];
+    this.sendExpert = options.sendExpert ?? false;
     this.draft = options.draft ?? DEFAULT_DRAFT;
+    if (this.draft.text.length > 16_000) throw new Error('draft_canvas_too_large');
     this.maxRounds = positiveOr(options.maxRounds, 8);
     this.steps = positiveOr(options.steps, 8);
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
@@ -121,16 +126,18 @@ export class EnsembleInference implements InferencePort {
     const deadline = performance.now() + this.timeoutMs;
     for (;;) {
       if (signal.aborted || performance.now() >= deadline) return [];
+      const wait = Math.min(this.pollIntervalMs, Math.max(1, deadline - performance.now()));
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, this.pollIntervalMs);
-        signal.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          { once: true },
-        );
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, wait);
+        const onAbort = () => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
       });
       if (signal.aborted) return [];
       const timed = withTimeout(signal, Math.min(this.timeoutMs, 30_000));
@@ -200,7 +207,7 @@ export class EnsembleInference implements InferencePort {
     for (let round = 1; round <= this.maxRounds; round += 1) {
       if (signal.aborted || isStopped(state, this.config)) break;
       const snap = snapshot(state.canvas);
-      const ids = await Promise.all(
+      const settled = await Promise.allSettled(
         this.experts.map((expert) =>
           this.submit(
             {
@@ -208,7 +215,7 @@ export class EnsembleInference implements InferencePort {
               model: request.model ?? this.model,
               phase: 'denoise',
               canvas: snap,
-              expert,
+              ...(this.sendExpert ? { expert } : {}),
               round,
               steps: this.steps,
             },
@@ -217,17 +224,38 @@ export class EnsembleInference implements InferencePort {
         ),
       );
       if (signal.aborted) return;
+      const dispatched = settled.flatMap((entry, index) =>
+        entry.status === 'fulfilled' ? [{ id: entry.value, expert: this.experts[index] }] : [],
+      );
+      if (dispatched.length === 0) throw new Error('crowd_unavailable');
 
-      const batches = await Promise.all(ids.map((id) => this.poll(id, signal)));
+      // 各タスクの delta をそのタスクの expert に束縛し、なりすましを除く。
+      const batches = await Promise.all(
+        dispatched.map(async ({ id, expert }) => {
+          const deltas = await this.poll(id, signal);
+          if (!this.sendExpert) return deltas;
+          return deltas.filter(
+            (delta) =>
+              !!delta &&
+              typeof delta === 'object' &&
+              !Array.isArray(delta) &&
+              (delta as Record<string, unknown>).expert === expert,
+          );
+        }),
+      );
       if (signal.aborted) return;
 
       const result = reduceRound(state, batches.flat(), {
         round,
         expectedRound: round,
         expectedBaseVersion: snap.version,
-        allowedExperts: this.experts,
+        allowedExperts: this.sendExpert ? dispatched.map((entry) => entry.expert) : undefined,
         config: this.config,
       });
+      if (batches.every((batch) => batch.length === 0)) {
+        // 全 expert が何も返さない場合は成功として振る舞わず、demo へ退避させる。
+        throw new Error('crowd_unavailable');
+      }
       state = result.state;
       yield { type: 'meta', meta: this.meta(round, result.stats) };
 

@@ -125,8 +125,8 @@ export class CrowdInference implements InferencePort {
     this.subscribe = options.subscribe ?? false;
     this.subscription = new CrowdSubscription({
       baseUrl: this.baseUrl,
-      apiKey: this.apiKey,
       createSocket: options.createSocket,
+      firstEventTimeoutMs: this.firstEventTimeoutMs,
     });
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
   }
@@ -211,7 +211,7 @@ export class CrowdInference implements InferencePort {
       if (!taskId) throw new CrowdUnavailableError();
       const subscribeToken =
         typeof submitted.subscribeToken === 'string' &&
-        /^[A-Za-z0-9_-]+$/.test(submitted.subscribeToken)
+        /^[A-Za-z0-9_.-]{1,4096}$/.test(submitted.subscribeToken)
           ? submitted.subscribeToken
           : undefined;
       return { taskId, subscribeToken };
@@ -241,7 +241,8 @@ export class CrowdInference implements InferencePort {
       internal.abort();
       return {
         taskIds: [...new Set([winner.taskId, ...settled.map((entry) => entry.taskId)])],
-        subscribeToken: winner.subscribeToken,
+        subscribeToken:
+          winner.subscribeToken ?? settled.find((entry) => entry.subscribeToken)?.subscribeToken,
       };
     } catch {
       internal.abort();
@@ -355,7 +356,13 @@ export class CrowdInference implements InferencePort {
     const useSubscribe = this.subscribe && !!submitted.subscribeToken;
     if (useSubscribe) {
       try {
-        text = await this.subscription.collect(submitted.subscribeToken!, signal);
+        const ws = await this.subscription.collect(
+          submitted.taskIds[0],
+          submitted.subscribeToken!,
+          signal,
+        );
+        text = ws.text;
+        result = ws.meta;
       } catch {
         if (signal.aborted) return;
         // WS が使えなければポーリングへ退避する。

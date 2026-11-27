@@ -7,10 +7,13 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 サービスです。Self-Repulsion の count penalty を含むマージ規則を実装し、参加
 ノードと denoise の進捗を UI で可視化します。
 
-> **現在の状態**: UI・ストリーミング・マージの可視化・Crowd 接続アダプタまで
-> 実装済み。実 dLLM ノード（`theia-inference` workload）は未接続のため、既定で
-> は決定論的な **demo engine** が応答します。Crowd に接続できない場合も demo に
-> フォールバックし、その事実を `meta.notice` と UI バッジに明示します。
+> **現在の状態**: UI・ストリーミング・Crowd 接続アダプタ（generate / denoise /
+> WS subscribe）まで実装済み。**既定は demo engine** です。Crowd は
+> `THEIA_INFERENCE_MODE=crowd` で有効化でき、接続できない場合は demo に
+> フォールバックして `meta.notice` に理由を出します。
+> Delta Canvas の host reducer は `THEIA_ENSEMBLE=1` の opt-in です。
+> LoRA expert は Crowd 側で未配布のため、現状は expert を送らず base のみを
+> 使用します（`THEIA_ENSEMBLE_EXPERTS` は T5 以降の設定）。
 
 ---
 
@@ -179,9 +182,11 @@ src/lib/core/               canvas / delta / confidence / convergence / ensemble
 }
 ```
 
-`theia-inference` workload は Flaxia Crowd 側で未実装のため、現状は submit が
-失敗し demo にフォールバックします。真のトークンストリーミング（WebSocket
-subscribe）は workload 実装と同時に差し替えます。
+`theia-inference` workload は Crowd 側で実装済みです。`THEIA_CROWD_SUBSCRIBE=1`
+を設定すると、submit が返す `subscribeToken` を使って `/crowd/subscribe` の
+WebSocket から progress token を受け取ります（利用できない場合はポーリングへ
+退避）。Delta Canvas を使う場合は `phase:'denoise'` と `canvas`（最大 16,000
+文字）/ `round` / `steps` を送り、`result.deltas` を host が reduce します。
 
 ---
 

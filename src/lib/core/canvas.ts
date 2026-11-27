@@ -38,8 +38,9 @@ export interface CanvasState {
   spans: SpanState[];
 }
 
-/** Mirrors MAX_THEIA_CANVAS_CHARS in the Crowd SDK. */
+/** Host 側の安全網。Crowd SDK / node executor の実効上限は 16,000 文字。 */
 export const MAX_CANVAS_CHARS = 64_000;
+export const MAX_WIRE_CANVAS_CHARS = 16_000;
 /** Mirrors MAX_THEIA_SPANS in the Crowd SDK. */
 export const MAX_CANVAS_SPANS = 512;
 /** Mirrors the SDK's span-id bound. */

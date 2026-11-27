@@ -1,6 +1,8 @@
 /** Minimal WebSocket の形。Node / Workers / テストの実装を差し替えられるようにする。 */
 export interface SocketLike {
   readonly url: string;
+  protocol?: string;
+  onopen?: (() => void) | null;
   onmessage: ((event: { data: string }) => void) | null;
   onclose: (() => void) | null;
   onerror: ((error: unknown) => void) | null;
@@ -12,57 +14,70 @@ export type SocketFactory = (url: string, protocols?: string | string[]) => Sock
 
 export interface CrowdSubscriptionOptions {
   baseUrl: string;
-  apiKey: string;
   createSocket?: SocketFactory;
+  firstEventTimeoutMs?: number;
+}
+
+export interface SubscriptionResult {
+  text: string;
+  meta?: unknown;
 }
 
 const PROTOCOL = 'flaxia-subscribe-v1';
-const MAX_EVENT_BYTES = 128_000;
+const SUBSCRIBE_TOKEN = /^[A-Za-z0-9_.-]{1,4096}$/;
+const TASK_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const MAX_EVENT_CHARS = 128_000;
 
 /**
- * Crowd の `/crowd/subscribe` を通して progress token を受け取る。
+ * Crowd の `/crowd/subscribe` から progress token を受け取る。
  *
- * ポーリングの代わりに使うことで中央オーケストレータへの GET を減らし、
- * 生成完了を待たずに最初のトークンを UI へ流せる。flow-control の ack を
- * 毎トークン送るため、低速クライアントでも上流が背圧をかけられる。
+ * Worker 契約: URL は `?taskId=`（トークンはクエリに載せない）、
+ * subprotocol は `flaxia-subscribe-v1` と `bearer.<subscribeToken>`、
+ * open 直後に flow-control v1 を送り、各 token に ack を返す。
  */
 export class CrowdSubscription {
   private readonly baseUrl: string;
-  private readonly apiKey: string;
   private readonly createSocket: SocketFactory;
+  private readonly firstEventTimeoutMs: number;
 
   constructor(options: CrowdSubscriptionOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '').replace(/\/crowd$/, '');
-    this.apiKey = options.apiKey;
+    this.baseUrl = options.baseUrl
+      .replace(/\/+$/, '')
+      .replace(/\/crowd$/, '')
+      .replace(/^https:/, 'wss:');
     this.createSocket =
       options.createSocket ??
       ((url, protocols) => new WebSocket(url, protocols) as unknown as SocketLike);
+    this.firstEventTimeoutMs =
+      typeof options.firstEventTimeoutMs === 'number' && options.firstEventTimeoutMs > 0
+        ? options.firstEventTimeoutMs
+        : 8_000;
   }
 
-  /** 完了までにストリームされたトークンを連結して返す。 */
-  collect(token: string, signal: AbortSignal): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      if (signal.aborted) {
-        reject(new Error('aborted'));
-        return;
-      }
-      if (!/^[A-Za-z0-9_-]+$/.test(token)) {
-        reject(new Error('invalid_subscribe_token'));
-        return;
-      }
+  collect(taskId: string, token: string, signal: AbortSignal): Promise<SubscriptionResult> {
+    return new Promise<SubscriptionResult>((resolve, reject) => {
+      if (signal.aborted) return reject(new Error('aborted'));
+      if (!TASK_ID.test(taskId)) return reject(new Error('invalid_task_id'));
+      if (!SUBSCRIBE_TOKEN.test(token)) return reject(new Error('invalid_subscribe_token'));
 
-      const url = `${this.baseUrl}/crowd/subscribe?token=${encodeURIComponent(token)}`;
+      const url = `${this.baseUrl}/crowd/subscribe?taskId=${encodeURIComponent(taskId)}`;
       let socket: SocketLike;
       try {
-        socket = this.createSocket(url, [PROTOCOL, `bearer.${this.apiKey}`]);
+        socket = this.createSocket(url, [PROTOCOL, `bearer.${token}`]);
       } catch (error) {
-        reject(error);
-        return;
+        return reject(error);
       }
 
       let text = '';
+      let meta: unknown;
       let settled = false;
+      let gotEvent = false;
+      let firstTimer: ReturnType<typeof setTimeout>;
+      const seenSequences = new Set<number>();
+
       const cleanup = () => {
+        clearTimeout(firstTimer);
+        socket.onopen = null;
         socket.onmessage = null;
         socket.onclose = null;
         socket.onerror = null;
@@ -81,46 +96,65 @@ export class CrowdSubscription {
       };
       const onAbort = () => finish(() => reject(new Error('aborted')));
       signal.addEventListener('abort', onAbort, { once: true });
+      firstTimer = setTimeout(
+        () => finish(() => reject(new Error('first_event_timeout'))),
+        this.firstEventTimeoutMs,
+      );
 
-      socket.onerror = (error) => {
-        finish(() => reject(error instanceof Error ? error : new Error('subscribe_error')));
+      socket.onopen = () => {
+        try {
+          socket.send(JSON.stringify({ type: 'flow-control', version: 1 }));
+        } catch {
+          finish(() => reject(new Error('subscribe_send_failed')));
+        }
       };
+      socket.onerror = (error) =>
+        finish(() => reject(error instanceof Error ? error : new Error('subscribe_error')));
       socket.onclose = () => finish(() => reject(new Error('subscribe_closed')));
       socket.onmessage = (event) => {
+        if (typeof event?.data !== 'string' || event.data.length > MAX_EVENT_CHARS) return;
         let payload: unknown;
         try {
-          if (typeof event?.data !== 'string') return;
-          if (new TextEncoder().encode(event.data).byteLength > MAX_EVENT_BYTES) return;
           payload = JSON.parse(event.data);
         } catch {
           return;
         }
         if (!payload || typeof payload !== 'object') return;
         const record = payload as Record<string, unknown>;
+        gotEvent = true;
+        clearTimeout(firstTimer);
 
         if (record.type === 'token' && typeof record.token === 'string') {
-          text += record.token;
-          if (text.length > 64_000) {
-            finish(() => reject(new Error('subscribe_payload_too_large')));
-            return;
-          }
+          const sequence = record.sequence;
+          if (typeof sequence !== 'number' || !Number.isInteger(sequence) || sequence < 0) return;
+          if (seenSequences.has(sequence)) return;
+          seenSequences.add(sequence);
+          text = (text + record.token).slice(0, 64_000);
           try {
-            socket.send(JSON.stringify({ type: 'ack', sequence: record.sequence }));
+            socket.send(JSON.stringify({ type: 'ack', sequence }));
           } catch {
             finish(() => reject(new Error('subscribe_send_failed')));
           }
           return;
         }
+        if (record.type === 'reset') {
+          text = '';
+          seenSequences.clear();
+          return;
+        }
         if (record.type === 'error') {
           const message =
-            typeof record.message === 'string' ? record.message.slice(0, 200) : 'subscribe_error';
+            typeof record.error === 'string' ? record.error.slice(0, 200) : 'subscribe_error';
           finish(() => reject(new Error(message)));
           return;
         }
         if (record.type === 'done') {
-          finish(() => resolve(text));
+          if ('result' in record) meta = (record as { result?: unknown }).result;
+          finish(() => resolve({ text, meta }));
         }
       };
+      // gotEvent は future の拡張用に保持（タイマーは最初のフレームで止まる）。
+      void gotEvent;
     });
   }
 }

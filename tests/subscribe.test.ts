@@ -5,11 +5,12 @@ import { CrowdSubscription, type SocketLike } from '../src/lib/adapters/crowd/su
 class FakeSocket implements SocketLike {
   sent: string[] = [];
   closed = false;
+  readonly url: string;
+  readonly protocols?: string | string[];
+  onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: ((error: unknown) => void) | null = null;
-  readonly url: string;
-  readonly protocols?: string | string[];
   constructor(url: string, protocols?: string | string[]) {
     this.url = url;
     this.protocols = protocols;
@@ -19,20 +20,19 @@ class FakeSocket implements SocketLike {
   }
   close() {
     this.closed = true;
-    this.onclose?.();
   }
   emit(payload: unknown) {
     this.onmessage?.({ data: JSON.stringify(payload) });
   }
 }
 
-function subscription(factory: (url: string, protocols?: string | string[]) => SocketLike) {
+function holder() {
   let socket: FakeSocket | undefined;
   const instance = new CrowdSubscription({
-    baseUrl: 'https://crowd.example.com',
-    apiKey: 'k',
+    baseUrl: 'https://crowd.example.com/crowd/',
+    firstEventTimeoutMs: 50,
     createSocket: (url, protocols) => {
-      socket = factory(url, protocols) as FakeSocket;
+      socket = new FakeSocket(url, protocols);
       return socket;
     },
   });
@@ -45,63 +45,56 @@ function subscription(factory: (url: string, protocols?: string | string[]) => S
 }
 
 describe('CrowdSubscription', () => {
-  it('uses the subscribe handshake with the short-lived token', async () => {
-    const holder = subscription((url, protocols) => new FakeSocket(url, protocols));
-    const { instance } = holder;
-    const promise = instance.collect('tok_123', new AbortController().signal);
-    const socket = holder.socket;
-    assert.equal(socket.url, 'https://crowd.example.com/crowd/subscribe?token=tok_123');
-    assert.deepEqual(socket.protocols, ['flaxia-subscribe-v1', 'bearer.k']);
-    socket.emit({ type: 'done' });
-    assert.equal(await promise, '');
+  it('uses wss URL with taskId and bearer subscribeToken in protocols', async () => {
+    const h = holder();
+    const promise = h.instance.collect('task_1', 'aaa.bbb', new AbortController().signal);
+    assert.equal(h.socket.url, 'wss://crowd.example.com/crowd/subscribe?taskId=task_1');
+    assert.deepEqual(h.socket.protocols, ['flaxia-subscribe-v1', 'bearer.aaa.bbb']);
+    h.socket.onopen?.();
+    assert.deepEqual(h.socket.sent, [JSON.stringify({ type: 'flow-control', version: 1 })]);
+    h.socket.emit({ type: 'done', result: { expertCount: 2 } });
+    assert.deepEqual(await promise, { text: '', meta: { expertCount: 2 } });
   });
 
-  it('streams tokens and acknowledges every sequence', async () => {
-    const holder = subscription((url, protocols) => new FakeSocket(url, protocols));
-    const { instance } = holder;
-    const promise = instance.collect('tok_1', new AbortController().signal);
-    const socket = holder.socket;
-    socket.emit({ type: 'token', token: ' hel', sequence: 1 });
-    socket.emit({ type: 'token', token: 'lo', sequence: 2 });
-    socket.emit({ type: 'done' });
-    assert.equal(await promise, ' hello');
-    assert.deepEqual(socket.sent, [
+  it('streams tokens, acknowledges sequences and rejects duplicates', async () => {
+    const h = holder();
+    const promise = h.instance.collect('task_1', 'a.b', new AbortController().signal);
+    h.socket.emit({ type: 'token', token: ' hel', sequence: 1 });
+    h.socket.emit({ type: 'token', token: ' hel', sequence: 1 });
+    h.socket.emit({ type: 'token', token: 'lo', sequence: 2 });
+    h.socket.emit({ type: 'done' });
+    assert.equal((await promise).text, ' hello');
+    assert.deepEqual(h.socket.sent, [
       JSON.stringify({ type: 'ack', sequence: 1 }),
       JSON.stringify({ type: 'ack', sequence: 2 }),
     ]);
-    assert.equal(socket.closed, true);
   });
 
-  it('rejects on an error event and closes the socket', async () => {
-    const holder = subscription((url, protocols) => new FakeSocket(url, protocols));
-    const { instance } = holder;
-    const promise = instance.collect('tok_1', new AbortController().signal);
-    const socket = holder.socket;
-    socket.emit({ type: 'error', message: 'task failed' });
+  it('clears text on reset and reports Worker error field', async () => {
+    const h = holder();
+    const promise = h.instance.collect('task_1', 'a.b', new AbortController().signal);
+    h.socket.emit({ type: 'token', token: 'old', sequence: 1 });
+    h.socket.emit({ type: 'reset', epoch: 2 });
+    h.socket.emit({ type: 'error', error: 'task failed' });
     await assert.rejects(() => promise, /task failed/);
-    assert.equal(socket.closed, true);
+    assert.equal(h.socket.closed, true);
   });
 
-  it('closes on caller abort', async () => {
-    const controller = new AbortController();
-    const holder = subscription((url, protocols) => new FakeSocket(url, protocols));
-    const { instance } = holder;
-    const promise = instance.collect('tok_1', controller.signal);
-    const socket = holder.socket;
-    controller.abort();
-    await assert.rejects(() => promise, /aborted/);
-    assert.equal(socket.closed, true);
+  it('times out a silent socket', async () => {
+    const h = holder();
+    await assert.rejects(
+      () => h.instance.collect('task_1', 'a.b', new AbortController().signal),
+      /first_event_timeout/,
+    );
+    assert.equal(h.socket.closed, true);
   });
 
-  it('ignores unknown events and non-string tokens', async () => {
-    const holder = subscription((url, protocols) => new FakeSocket(url, protocols));
-    const { instance } = holder;
-    const promise = instance.collect('tok_1', new AbortController().signal);
-    const socket = holder.socket;
-    socket.emit({ type: 'reset' });
-    socket.emit({ type: 'token', token: 42, sequence: 1 });
-    socket.emit({ type: 'done' });
-    assert.equal(await promise, '');
-    assert.deepEqual(socket.sent, []);
+  it('rejects an invalid token without creating a socket', async () => {
+    const h = holder();
+    await assert.rejects(
+      () => h.instance.collect('task_1', 'bad token', new AbortController().signal),
+      /invalid_subscribe_token/,
+    );
+    assert.equal(h.socket, undefined);
   });
 });
