@@ -80,6 +80,12 @@ npm run serve:node   # http://localhost:3100 （dist + /api を同一プロセ�
 | `CROWD_ORCHESTRATOR_URL` | —                 | Crowd orchestrator のルート         |
 | `CROWD_API_KEY`          | —                 | Crowd の API キー（secret）         |
 | `THEIA_CROWD_WORKLOAD`   | `theia-inference` | 投入する workload 名                |
+| `THEIA_ALLOWED_ORIGIN`   | —                 | 設定時はこの Origin 以外を 403 で拒否 |
+| `THEIA_CROWD_ALLOWED_HOSTS` | —              | Crowd ホスト許可リスト（空の明示値は全拒否） |
+| `THEIA_CROWD_REPLICAS`   | `1`               | ヘッジ用レプリカ数（1〜4）            |
+| `THEIA_CROWD_POLL_MS`    | `25`              | 初回ポーリング間隔                   |
+| `THEIA_CROWD_MAX_POLL_MS`| `600`             | ポーリング間隔の上限                 |
+| `THEIA_CROWD_TIMEOUT_MS` | `120000`          | end-to-end 期限                     |
 
 `.env.example` を参照。Cloudflare では secret を使う:
 

@@ -11,9 +11,11 @@ export const MAX_STEPS = 256;
  */
 export function validateBaseUrl(raw: string, allowedHosts?: readonly string[]): string {
   if (typeof raw !== 'string') throw new Error('invalid_crowd_url');
+  const trimmed = raw.trim();
+  if (trimmed.includes('?') || trimmed.includes('#')) throw new Error('invalid_crowd_url');
   let url: URL;
   try {
-    url = new URL(raw.trim());
+    url = new URL(trimmed);
   } catch {
     throw new Error('invalid_crowd_url');
   }
@@ -48,11 +50,15 @@ export function isSafeTaskId(value: unknown): value is string {
 }
 
 /** クライアントへ返すエラーは固定コードのみ。内部 URL / stack / 上流本文は出さない。 */
-export function sanitizeError(error: unknown): string {
-  if (error && typeof error === 'object' && 'name' in error) {
-    const name = (error as { name?: unknown }).name;
-    if (name === 'CrowdUnavailableError' || name === 'Error') return 'crowd_unavailable';
+export function sanitizeError(error: unknown, mode?: 'demo' | 'crowd'): string {
+  let name: unknown;
+  try {
+    name = error && typeof error === 'object' ? (error as { name?: unknown }).name : undefined;
+  } catch {
+    return 'internal_error';
   }
+  if (name === 'CrowdUnavailableError') return 'crowd_unavailable';
+  if (name === 'Error' && mode !== 'demo') return 'crowd_unavailable';
   return 'internal_error';
 }
 

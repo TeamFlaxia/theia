@@ -4,6 +4,7 @@ import { readJsonBounded } from './body.ts';
 import {
   clampMaxSteps,
   corsHeaders,
+  isSafeTaskId,
   sanitizeError,
   validateModelId,
 } from './security.ts';
@@ -29,10 +30,11 @@ function json(
 function isMessage(value: unknown): value is ChatMessage {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
-  if (record.role !== 'user' && record.role !== 'assistant' && record.role !== 'system') {
-    return false;
-  }
-  return typeof record.content === 'string';
+  if (record.role !== 'user' && record.role !== 'assistant') return false;
+  if (typeof record.content !== 'string' || record.content.length > MAX_CHARS) return false;
+  if (record.id !== undefined && typeof record.id !== 'string') return false;
+  if (record.createdAt !== undefined && typeof record.createdAt !== 'number') return false;
+  return true;
 }
 
 function parseChatRequest(value: unknown): ChatRequest | null {
@@ -48,12 +50,18 @@ function parseChatRequest(value: unknown): ChatRequest | null {
     chars += message.content.length;
   }
   if (chars > MAX_CHARS) return null;
+  if (record.conversationId !== undefined && !isSafeTaskId(record.conversationId)) return null;
 
   return {
-    messages: record.messages as ChatMessage[],
+    messages: (record.messages as ChatMessage[]).map((message) => ({
+      role: message.role,
+      content: message.content,
+      ...(typeof message.id === 'string' ? { id: message.id.slice(0, 128) } : {}),
+      ...(typeof message.createdAt === 'number' ? { createdAt: message.createdAt } : {}),
+    })),
     model: typeof record.model === 'string' ? record.model : undefined,
     conversationId:
-      typeof record.conversationId === 'string' ? record.conversationId.slice(0, 128) : undefined,
+      typeof record.conversationId === 'string' ? record.conversationId : undefined,
     maxSteps: clampMaxSteps(record.maxSteps),
   };
 }
@@ -65,7 +73,7 @@ function sse(event: StreamEvent): string {
 async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> {
   const cors = corsHeaders(request.headers.get('origin') ?? undefined, deps.allowedOrigin);
   const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
-  if (!contentType.startsWith('application/json')) {
+  if (!/^application\/json(?:\s*;|$)/.test(contentType)) {
     return json({ error: 'unsupported_media_type' }, 415, cors);
   }
 
@@ -77,14 +85,19 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
 
   const abort = new AbortController();
   const onAbort = () => abort.abort();
-  request.signal.addEventListener('abort', onAbort, { once: true });
+  if (request.signal.aborted) abort.abort();
+  else request.signal.addEventListener('abort', onAbort, { once: true });
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (event: StreamEvent) => {
+        const safe: StreamEvent =
+          event.type === 'error'
+            ? { type: 'error', message: sanitizeError(new Error('upstream'), deps.inference.mode) }
+            : event;
         try {
-          controller.enqueue(encoder.encode(sse(event)));
+          controller.enqueue(encoder.encode(sse(safe)));
         } catch {
           // The client went away between events.
         }
@@ -92,11 +105,14 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
 
       try {
         for await (const event of deps.inference.stream(chatRequest, abort.signal)) {
+          if (abort.signal.aborted) break;
           send(event);
           if (event.type === 'done' || event.type === 'error') break;
         }
       } catch (error) {
-        send({ type: 'error', message: sanitizeError(error) });
+        if (!abort.signal.aborted) {
+          send({ type: 'error', message: sanitizeError(error, deps.inference.mode) });
+        }
       } finally {
         request.signal.removeEventListener('abort', onAbort);
         try {
@@ -115,7 +131,6 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
     headers: {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
       'x-accel-buffering': 'no',
       ...cors,
     },
@@ -133,6 +148,15 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
   const origin = request.headers.get('origin') ?? undefined;
   const cors = corsHeaders(origin, deps.allowedOrigin);
 
+  if (
+    deps.allowedOrigin &&
+    origin &&
+    origin !== deps.allowedOrigin &&
+    request.method !== 'OPTIONS'
+  ) {
+    return json({ error: 'origin_forbidden' }, 403, cors);
+  }
+
   if (request.method === 'OPTIONS') {
     if (path !== '/api/chat' && path !== '/api/health') {
       return json({ error: 'not_found', path }, 404, cors);
@@ -149,6 +173,7 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
         mode: deps.requestedMode,
         inference: deps.inference.mode,
         degraded: deps.requestedMode === 'crowd' && deps.inference.mode !== 'crowd',
+        reason: deps.degradedReason,
         model: deps.inference.model,
       },
       200,
@@ -158,6 +183,13 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
 
   if (path === '/api/chat' && request.method === 'POST') {
     return handleChat(request, deps);
+  }
+
+  if (path === '/api/chat' || path === '/api/health') {
+    return json({ error: 'method_not_allowed' }, 405, {
+      ...cors,
+      allow: path === '/api/chat' ? 'POST, OPTIONS' : 'GET, OPTIONS',
+    });
   }
 
   return json({ error: 'not_found', path }, 404, cors);

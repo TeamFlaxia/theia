@@ -21,14 +21,15 @@ export interface TheiaEnv {
 
 export interface TheiaDeps {
   inference: InferencePort;
-  /** 設定上どちらを狙っているか（実際に fallback した場合は meta を見る）。 */
   requestedMode: 'demo' | 'crowd';
   version: string;
-  /** 設定されていれば、この Origin 以外には CORS ヘッダを返さない。 */
   allowedOrigin?: string;
+  /** Crowd を要求したが使えない場合の固定コード（内部情報は含めない）。 */
+  degradedReason?: string;
 }
 
 export const THEIA_VERSION = '0.1.0';
+export const DEFAULT_MODEL = 'theia-demo-2b';
 
 function parseDelay(value: string | undefined): number | undefined {
   if (!value) return undefined;
@@ -36,53 +37,64 @@ function parseDelay(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-function parsePositive(value: string | undefined): number | undefined {
-  if (!value) return undefined;
+/** 設定された値が範囲外なら設定エラーとして扱う（黙ってクランプしない）。 */
+function parseBounded(value: string | undefined, min: number, max: number): number | undefined {
+  if (value === undefined || value.trim() === '') return undefined;
   const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error('crowd_config_invalid');
+  }
+  return parsed;
 }
 
 /** 実行環境（Cloudflare / Node / Vite dev）に依存しない composition root。 */
 export function createDeps(env: TheiaEnv): TheiaDeps {
-  const model = validateModelId(env.THEIA_MODEL?.trim()) ? env.THEIA_MODEL!.trim() : 'theia-demo-2b';
-  const demo = new DemoInference({
-    model,
-    tokenDelayMs: parseDelay(env.THEIA_DEMO_DELAY_MS),
-  });
+  const configuredModel = env.THEIA_MODEL?.trim();
+  const model = validateModelId(configuredModel) ? configuredModel! : DEFAULT_MODEL;
+  const demo = new DemoInference({ model, tokenDelayMs: parseDelay(env.THEIA_DEMO_DELAY_MS) });
 
   const requestedMode =
-    (env.THEIA_INFERENCE_MODE ?? 'demo').toLowerCase() === 'crowd' ? 'crowd' : 'demo';
+    (env.THEIA_INFERENCE_MODE ?? 'demo').trim().toLowerCase() === 'crowd' ? 'crowd' : 'demo';
   const crowdUrl = env.CROWD_ORCHESTRATOR_URL?.trim();
   const crowdKey = env.CROWD_API_KEY?.trim();
-  const allowedOrigin = env.THEIA_ALLOWED_ORIGIN?.trim() || undefined;
   const base: TheiaDeps = {
     inference: demo,
     requestedMode,
     version: THEIA_VERSION,
-    allowedOrigin,
+    allowedOrigin: env.THEIA_ALLOWED_ORIGIN?.trim() || undefined,
   };
 
-  if (requestedMode !== 'crowd' || !crowdUrl || !crowdKey) return base;
+  if (requestedMode !== 'crowd') return base;
+  if (!crowdUrl || !crowdKey) return { ...base, degradedReason: 'crowd_not_configured' };
 
-  const hosts = env.THEIA_CROWD_ALLOWED_HOSTS?.split(',')
-    .map((host) => host.trim())
-    .filter(Boolean);
-  const crowdModel = env.THEIA_MODEL?.trim();
   try {
+    const hostsRaw = env.THEIA_CROWD_ALLOWED_HOSTS;
+    const hosts =
+      hostsRaw === undefined
+        ? undefined
+        : hostsRaw
+            .split(',')
+            .map((host) => host.trim().toLowerCase())
+            .filter(Boolean);
+    const replicas = parseBounded(env.THEIA_CROWD_REPLICAS, 1, 4);
+    const pollIntervalMs = parseBounded(env.THEIA_CROWD_POLL_MS, 1, 60_000);
+    const maxPollIntervalMs = parseBounded(env.THEIA_CROWD_MAX_POLL_MS, 1, 60_000);
+    if (pollIntervalMs !== undefined && maxPollIntervalMs !== undefined && maxPollIntervalMs < pollIntervalMs) {
+      throw new Error('crowd_config_invalid');
+    }
     const crowd = new CrowdInference({
       baseUrl: crowdUrl,
       apiKey: crowdKey,
-      model: validateModelId(crowdModel) ? crowdModel! : 'qwen-dlm-4b',
+      model,
       workload: env.THEIA_CROWD_WORKLOAD?.trim() || 'theia-inference',
-      allowedHosts: hosts && hosts.length > 0 ? hosts : undefined,
-      replicas: parsePositive(env.THEIA_CROWD_REPLICAS),
-      pollIntervalMs: parsePositive(env.THEIA_CROWD_POLL_MS),
-      maxPollIntervalMs: parsePositive(env.THEIA_CROWD_MAX_POLL_MS),
-      timeoutMs: parsePositive(env.THEIA_CROWD_TIMEOUT_MS),
+      allowedHosts: hosts,
+      replicas,
+      pollIntervalMs,
+      maxPollIntervalMs,
+      timeoutMs: parseBounded(env.THEIA_CROWD_TIMEOUT_MS, 1, 3_600_000),
     });
     return { ...base, inference: new FallbackInference(crowd, demo) };
   } catch {
-    // 設定ミスでプロセスを落とさず、demo に退避する（health は degraded を示す）。
-    return base;
+    return { ...base, degradedReason: 'crowd_config_invalid' };
   }
 }

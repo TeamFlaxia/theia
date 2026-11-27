@@ -80,6 +80,8 @@ export async function fetchHealth(signal?: AbortSignal): Promise<{
   inference: string;
   model: string;
   version: string;
+  degraded?: boolean;
+  reason?: string;
 } | null> {
   try {
     const response = await fetch('/api/health', { signal });
@@ -90,6 +92,8 @@ export async function fetchHealth(signal?: AbortSignal): Promise<{
       inference: string;
       model: string;
       version: string;
+      degraded?: boolean;
+      reason?: string;
     };
   } catch {
     return null;

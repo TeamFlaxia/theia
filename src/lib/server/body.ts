@@ -25,6 +25,12 @@ export async function readJsonBounded(request: Request, maxBytes: number): Promi
     }
   } catch {
     return { ok: false, status: 400, error: 'invalid_json' };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // already released
+    }
   }
 
   const bytes = new Uint8Array(size);

@@ -8,6 +8,8 @@ interface Health {
   inference: string;
   model: string;
   version: string;
+  degraded?: boolean;
+  reason?: string;
 }
 
 let {
@@ -115,7 +117,11 @@ function when(timestamp: number): string {
             {health?.model ?? 'theia-demo-2b'}
           </div>
           <div class="text-[0.625rem] text-ink-faint">
-            {health?.inference === 'crowd' ? 'Crowd nodes' : 'Demo engine'}
+            {health?.degraded
+              ? `Degraded${health.reason ? `: ${health.reason}` : ''}`
+              : health?.inference === 'crowd'
+                ? 'Crowd nodes'
+                : 'Demo engine'}
           </div>
         </div>
       </div>

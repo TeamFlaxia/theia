@@ -107,7 +107,7 @@ Authorization: Bearer {CROWD_API_KEY}
     "maxSteps": 128
   },
   "timeoutMs": 120000,
-  "priority": 2
+  "priority": 3
 }
 ```
 
