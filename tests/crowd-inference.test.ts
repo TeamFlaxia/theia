@@ -123,6 +123,49 @@ describe('CrowdInference polling', () => {
   });
 });
 
+describe('CrowdInference WebSocket subscribe', () => {
+  it('uses token events instead of polling when a subscribeToken is returned', async () => {
+    let polls = 0;
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks'))
+        return json({ taskId: 'task_ws', subscribeToken: 'tok_ws' });
+      polls += 1;
+      return json({ status: 'done', result: { output: 'poll' } });
+    };
+    const socket = {
+      url: '',
+      onmessage: null as ((event: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as ((error: unknown) => void) | null,
+      send() {},
+      close() {},
+    };
+    const adapter = new CrowdInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      subscribe: true,
+      createSocket: (url) => {
+        socket.url = url;
+        return socket;
+      },
+      pollIntervalMs: 1,
+    });
+    const pending = collect(adapter);
+    // タスク投入が終わるのを待ってから WS イベントを送る。
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    socket.onmessage?.({ data: JSON.stringify({ type: 'token', token: 'stream', sequence: 1 }) });
+    socket.onmessage?.({ data: JSON.stringify({ type: 'done' }) });
+    const events = await pending;
+    const text = events
+      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
+      .map((event) => event.token)
+      .join('');
+    assert.equal(text, 'stream');
+    assert.equal(polls, 0);
+  });
+});
+
 describe('CrowdInference terminal errors', () => {
   it('fails immediately on a failed task instead of retrying to the deadline', async () => {
     let polls = 0;

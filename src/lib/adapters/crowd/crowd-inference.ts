@@ -3,6 +3,7 @@ import type { ChatRequest, StreamEvent } from '../../core/types.ts';
 import type { InferencePort } from '../../ports/inference.ts';
 import { clampMaxSteps, isSafeTaskId, validateBaseUrl } from '../../server/security.ts';
 import { combineSignals, nextPollDelay, withTimeout } from './poll.ts';
+import { CrowdSubscription } from './subscribe.ts';
 import { extractMeta, extractText, parseTaskRecord, type TaskRecordLike } from './task.ts';
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -17,6 +18,9 @@ export interface CrowdInferenceOptions {
   timeoutMs?: number;
   /** 最初のイベント（=Crowd 応答）までの予算。超えたら demo にフォールバックする。 */
   firstEventTimeoutMs?: number;
+  /** subscribeToken が返ったら WS で progress token を受け取る（ポーリング削減）。 */
+  subscribe?: boolean;
+  createSocket?: ConstructorParameters<typeof CrowdSubscription>[0]['createSocket'];
   replicas?: number;
   allowedHosts?: readonly string[];
   fetchImpl?: FetchLike;
@@ -76,6 +80,7 @@ function abortOrDeadline(
 interface SubmitResponse {
   taskId?: string;
   id?: string;
+  subscribeToken?: string;
 }
 
 /**
@@ -95,6 +100,8 @@ export class CrowdInference implements InferencePort {
   private readonly timeoutMs: number;
   private readonly firstEventTimeoutMs: number;
   private readonly replicas: number;
+  private readonly subscribe: boolean;
+  private readonly subscription: CrowdSubscription;
   private readonly doFetch: FetchLike;
 
   constructor(options: CrowdInferenceOptions) {
@@ -115,6 +122,12 @@ export class CrowdInference implements InferencePort {
     this.replicas = Number.isSafeInteger(options.replicas)
       ? Math.min(4, Math.max(1, options.replicas!))
       : 1;
+    this.subscribe = options.subscribe ?? false;
+    this.subscription = new CrowdSubscription({
+      baseUrl: this.baseUrl,
+      apiKey: this.apiKey,
+      createSocket: options.createSocket,
+    });
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
@@ -174,7 +187,7 @@ export class CrowdInference implements InferencePort {
     payload: Record<string, unknown>,
     parent: AbortSignal,
     deadline: number,
-  ): Promise<string> {
+  ): Promise<{ taskId: string; subscribeToken?: string }> {
     const guard = abortOrDeadline(parent, Math.min(deadline, performance.now() + 30_000));
     try {
       const response = await Promise.race([
@@ -196,7 +209,12 @@ export class CrowdInference implements InferencePort {
       const submitted = (await this.readJson(response, parent, deadline)) as SubmitResponse;
       const taskId = [submitted.taskId, submitted.id].find(isSafeTaskId);
       if (!taskId) throw new CrowdUnavailableError();
-      return taskId;
+      const subscribeToken =
+        typeof submitted.subscribeToken === 'string' &&
+        /^[A-Za-z0-9_-]+$/.test(submitted.subscribeToken)
+          ? submitted.subscribeToken
+          : undefined;
+      return { taskId, subscribeToken };
     } catch {
       throw new CrowdUnavailableError();
     } finally {
@@ -209,19 +227,22 @@ export class CrowdInference implements InferencePort {
     payload: Record<string, unknown>,
     parent: AbortSignal,
     deadline: number,
-  ): Promise<string[]> {
+  ): Promise<{ taskIds: string[]; subscribeToken?: string }> {
     const internal = new AbortController();
     const combined = combineSignals(parent, internal.signal);
-    const settled: string[] = [];
+    const settled: Array<{ taskId: string; subscribeToken?: string }> = [];
     try {
       const tasks = Array.from({ length: this.replicas }, async () => {
-        const id = await this.submit(payload, combined.signal, deadline);
-        settled.push(id);
-        return id;
+        const submitted = await this.submit(payload, combined.signal, deadline);
+        settled.push(submitted);
+        return submitted;
       });
       const winner = await Promise.any(tasks);
       internal.abort();
-      return [...new Set([winner, ...settled])];
+      return {
+        taskIds: [...new Set([winner.taskId, ...settled.map((entry) => entry.taskId)])],
+        subscribeToken: winner.subscribeToken,
+      };
     } catch {
       internal.abort();
       throw new CrowdUnavailableError();
@@ -320,26 +341,40 @@ export class CrowdInference implements InferencePort {
       maxSteps: clampMaxSteps(request.maxSteps),
     };
 
-    let taskIds: string[];
+    let submitted: { taskIds: string[]; subscribeToken?: string };
     try {
-      taskIds = await this.submitAll(payload, signal, deadline);
+      submitted = await this.submitAll(payload, signal, deadline);
     } catch (error) {
       if (signal.aborted) return;
       throw error;
     }
     if (signal.aborted) return;
 
-    let task: TaskRecordLike;
-    try {
-      task = await this.race(taskIds, signal, Math.min(deadline, firstEventDeadline));
-    } catch (error) {
-      if (signal.aborted) return;
-      throw error;
+    let text = '';
+    let result: unknown;
+    const useSubscribe = this.subscribe && !!submitted.subscribeToken;
+    if (useSubscribe) {
+      try {
+        text = await this.subscription.collect(submitted.subscribeToken!, signal);
+      } catch {
+        if (signal.aborted) return;
+        // WS が使えなければポーリングへ退避する。
+      }
     }
-    if (signal.aborted || performance.now() >= deadline) return;
-
-    const text = extractText(task.result);
-    yield { type: 'meta', meta: extractMeta(task.result, model) };
+    if (!useSubscribe || text === '') {
+      let task: TaskRecordLike;
+      try {
+        task = await this.race(submitted.taskIds, signal, Math.min(deadline, firstEventDeadline));
+      } catch (error) {
+        if (signal.aborted) return;
+        throw error;
+      }
+      if (signal.aborted || performance.now() >= deadline) return;
+      result = task.result;
+      text = extractText(result);
+    }
+    if (signal.aborted) return;
+    yield { type: 'meta', meta: extractMeta(result, model) };
 
     let tokens = 0;
     for (const chunk of chunkText(text)) {
