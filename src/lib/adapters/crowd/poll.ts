@@ -8,6 +8,29 @@ export function nextPollDelay(attempt: number, baseMs: number, maxMs: number): n
   return Math.min(max, base * 2 ** exponent);
 }
 
+/** 複数の AbortSignal を 1 つに合成する（AbortSignal.any 非対応ランタイムでも動く）。 */
+export function combineSignals(
+  ...signals: AbortSignal[]
+): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const listeners: Array<() => void> = [];
+  for (const source of signals) {
+    if (source.aborted) {
+      controller.abort();
+      break;
+    }
+    const onAbort = () => controller.abort();
+    source.addEventListener('abort', onAbort, { once: true });
+    listeners.push(() => source.removeEventListener('abort', onAbort));
+  }
+  return {
+    signal: controller.signal,
+    clear() {
+      for (const remove of listeners) remove();
+    },
+  };
+}
+
 /** 親の abort を尊重しつつ、個々の fetch に期限を付ける。 */
 export function withTimeout(
   parent: AbortSignal,
