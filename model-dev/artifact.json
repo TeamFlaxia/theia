@@ -1,0 +1,9 @@
+{
+  "modelId": "theia-dllm-06b",
+  "repo": "Qwen/Qwen3-0.6B",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "file": "theia-dllm-06b-q4_0.gguf",
+  "url": "https://huggingface.co/Qwen/Qwen3-0.6B/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/theia-dllm-06b-q4_0.gguf",
+  "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "maxBytes": 912680550
+}

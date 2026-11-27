@@ -43,7 +43,7 @@ npm run dev          # http://localhost:3100 （/api も同時に起動）
 ### テスト / ビルド
 
 ```bash
-npm test             # canvas / ensemble / merge / handler / demo / parser
+npm test             # core / server / adapters / runtime / model-dev の全テスト
 npm run typecheck
 npm run build        # dist/ に静的 SPA
 npm run preview
@@ -170,7 +170,7 @@ src/lib/core/               canvas / delta / confidence / convergence / ensemble
     "maxSteps": 128
   },
   "timeoutMs": 120000,
-  "priority": 2
+  "priority": 3
 }
 ```
 

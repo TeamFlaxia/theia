@@ -66,6 +66,16 @@ describe('model-dev spec', () => {
     assert.equal(validateSpec(bad).ok, false);
   });
 
+  it('rejects unknown keys and dot-segment repos', () => {
+    const typo = clone();
+    typo.runtime.maxbyte = typo.runtime.maxBytes;
+    delete typo.runtime.maxBytes;
+    assert.equal(validateSpec(typo).ok, false);
+    const dots = clone();
+    dots.source.repo = 'owner/../repo';
+    assert.equal(validateSpec(dots).ok, false);
+  });
+
   it('rejects shell metacharacters in repo names', () => {
     const badRepo = clone();
     badRepo.source.repo = 'owner/repo;rm -rf /';
@@ -107,6 +117,14 @@ describe('pinned artifact', () => {
     assert.equal(validateArtifact({ ...artifact, url: artifact.url.replace(artifact.revision, 'main') }).ok, false);
     assert.equal(validateArtifact({ ...artifact, file: '../../etc/passwd.gguf' }).ok, false);
     assert.equal(validateArtifact({ ...artifact, sha256: artifact.sha256.toUpperCase() }).ok, false);
+    assert.equal(
+      validateArtifact({ ...artifact, url: artifact.url.replace('huggingface.co/', 'huggingface.co:8443/') }).ok,
+      false,
+    );
+    assert.equal(
+      validateArtifact({ ...artifact, url: artifact.url.replace('https://', 'https://user:pass@') }).ok,
+      false,
+    );
   });
 
   it('detects spec/artifact drift', () => {

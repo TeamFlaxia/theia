@@ -136,7 +136,7 @@ v1 は `allowRevisions: false` なので、commit 済み span への別候補は
 
 ```bash
 cd theia
-npm test          # 59 tests（既存 23 + ensemble 36）
+npm test          # 全テスト（core / server / adapters / runtime / model-dev）
 npm run typecheck
 npx biome check src/lib/core tests/ensemble.test.ts
 ```
