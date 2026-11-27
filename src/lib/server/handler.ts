@@ -63,7 +63,7 @@ function sse(event: StreamEvent): string {
 }
 
 async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> {
-  const cors = corsHeaders(request.headers.get('origin'), deps.allowedOrigin);
+  const cors = corsHeaders(request.headers.get('origin') ?? undefined, deps.allowedOrigin);
   const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
   if (!contentType.startsWith('application/json')) {
     return json({ error: 'unsupported_media_type' }, 415, cors);
@@ -130,7 +130,7 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
 export async function handleApi(request: Request, deps: TheiaDeps): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
-  const origin = request.headers.get('origin');
+  const origin = request.headers.get('origin') ?? undefined;
   const cors = corsHeaders(origin, deps.allowedOrigin);
 
   if (request.method === 'OPTIONS') {

@@ -27,7 +27,7 @@ describe('validateBaseUrl', () => {
       '',
       'not a url',
     ]) {
-      assert.throws(() => validateBaseUrl(url), undefined, `must reject ${url}`);
+      assert.throws(() => validateBaseUrl(url), `must reject ${url}`);
     }
   });
 

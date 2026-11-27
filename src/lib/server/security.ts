@@ -63,7 +63,7 @@ export function isAllowedOrigin(origin: string | undefined, allowed: string | un
 
 export function corsHeaders(
   origin: string | undefined,
-  allowedOrigin: string | undefined,
+  allowedOrigin?: string,
 ): Record<string, string> {
   const headers: Record<string, string> = {
     'access-control-allow-methods': 'GET, POST, OPTIONS',
