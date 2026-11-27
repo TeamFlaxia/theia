@@ -62,7 +62,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', origin);
 
     if (url.pathname.startsWith('/api/')) {
-      const request = await toWebRequest(req, origin);
+      const request = await toWebRequest(req, origin, res);
       const response = await handleApi(request, createDeps(process.env));
       await sendWebResponse(res, response);
       return;
@@ -74,9 +74,10 @@ const server = createServer(async (req, res) => {
     res.setHeader('cache-control', file.cache);
     res.end(file.body);
   } catch (error) {
-    res.statusCode = 500;
-    res.setHeader('content-type', 'text/plain; charset=utf-8');
-    res.end(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    const malformed = error instanceof URIError;
+    res.statusCode = malformed ? 400 : 500;
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ error: malformed ? 'invalid_path' : 'internal_error' }));
   }
 });
 

@@ -31,9 +31,11 @@ export class FallbackInference implements InferencePort {
     try {
       for await (const event of this.primary.stream(request, signal)) {
         started = true;
+        // 最初のイベントが出た時点で実エンジンを確定させる。ハンドラは done で
+        // イテレータを break するため、ループ後の代入では反映されない。
+        this.currentMode = this.primary.mode;
         yield event;
       }
-      this.currentMode = this.primary.mode;
       return;
     } catch (error) {
       const reason = sanitizeError(error);

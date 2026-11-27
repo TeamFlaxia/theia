@@ -25,18 +25,33 @@ function theiaApi(): Plugin {
         void (async () => {
           try {
             const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
-            const request = await toWebRequest(req, origin);
+            const request = await toWebRequest(req, origin, res);
             const response = await handleApi(request, createDeps(process.env));
             await sendWebResponse(res, response);
-          } catch (error) {
+          } catch {
             res.statusCode = 500;
             res.setHeader('content-type', 'application/json; charset=utf-8');
-            res.end(
-              JSON.stringify({
-                error: 'dev_api_failed',
-                message: error instanceof Error ? error.message : String(error),
-              }),
-            );
+            res.end(JSON.stringify({ error: 'dev_api_failed' }));
+          }
+        })();
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith('/api/')) {
+          next();
+          return;
+        }
+        void (async () => {
+          try {
+            const origin = `http://${req.headers.host ?? 'localhost:3100'}`;
+            const request = await toWebRequest(req, origin, res);
+            const response = await handleApi(request, createDeps(process.env));
+            await sendWebResponse(res, response);
+          } catch {
+            res.statusCode = 500;
+            res.setHeader('content-type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'preview_api_failed' }));
           }
         })();
       });
