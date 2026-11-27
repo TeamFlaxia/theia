@@ -31,7 +31,7 @@ export function validateBaseUrl(raw: string, allowedHosts?: readonly string[]): 
 export function clampMaxSteps(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   const clamped = Math.floor(value);
-  return clamped >= 1 && clamped <= MAX_STEPS ? clamped : undefined;
+  return clamped >= 1 ? Math.min(clamped, MAX_STEPS) : undefined;
 }
 
 export function validateModelId(value: unknown): boolean {

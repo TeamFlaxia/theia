@@ -1,21 +1,25 @@
+import { sanitizeError } from '../../server/security.ts';
 import type { ChatRequest, StreamEvent } from '../../core/types.ts';
 import type { InferencePort } from '../../ports/inference.ts';
 
 /**
  * 本命の推論を試し、最初のイベントを返す前に失敗したらデモへ切り替える。
  *
- * 実エンジンがまだ無い期間に UI を止めないためのもの。フォールバックした
- * ことは meta.notice に明示し、黙ってごまかさない。
+ * 実際に使ったエンジンを `mode` に反映する（health / UI が実態を表示できるように）。
+ * 切り替えた事実は meta.notice に出すが、内部エラー原文は一切クライアントへ出さない。
  */
 export class FallbackInference implements InferencePort {
-  readonly mode: 'demo' | 'crowd';
+  private currentMode: 'demo' | 'crowd' = 'demo';
   private readonly primary: InferencePort;
   private readonly fallback: InferencePort;
 
   constructor(primary: InferencePort, fallback: InferencePort) {
-    this.mode = 'demo';
     this.primary = primary;
     this.fallback = fallback;
+  }
+
+  get mode(): 'demo' | 'crowd' {
+    return this.currentMode;
   }
 
   get model(): string {
@@ -24,35 +28,36 @@ export class FallbackInference implements InferencePort {
 
   async *stream(request: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
     let started = false;
-    let reason = 'unknown error';
     try {
       for await (const event of this.primary.stream(request, signal)) {
         started = true;
         yield event;
       }
+      this.currentMode = this.primary.mode;
       return;
     } catch (error) {
-      reason = error instanceof Error ? error.message : String(error);
+      const reason = sanitizeError(error);
       if (started) {
+        this.currentMode = this.primary.mode;
         yield { type: 'error', message: reason };
         return;
       }
-    }
+      if (signal.aborted) return;
 
-    if (signal.aborted) return;
-
-    for await (const event of this.fallback.stream(request, signal)) {
-      if (event.type === 'meta') {
-        yield {
-          type: 'meta',
-          meta: {
-            ...event.meta,
-            engine: 'demo',
-            notice: `Crowd に接続できないため demo で応答しています: ${reason}`,
-          },
-        };
-      } else {
-        yield event;
+      this.currentMode = this.fallback.mode;
+      for await (const event of this.fallback.stream(request, signal)) {
+        if (event.type === 'meta') {
+          yield {
+            type: 'meta',
+            meta: {
+              ...event.meta,
+              engine: 'demo',
+              notice: `Crowd unavailable; demo engine is responding (${reason}).`,
+            },
+          };
+        } else {
+          yield event;
+        }
       }
     }
   }

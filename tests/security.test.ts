@@ -47,7 +47,7 @@ describe('request field validation', () => {
     assert.equal(clampMaxSteps(8.9), 8);
     assert.equal(clampMaxSteps(0), undefined);
     assert.equal(clampMaxSteps(-1), undefined);
-    assert.equal(clampMaxSteps(257), undefined);
+    assert.equal(clampMaxSteps(257), 256);
     assert.equal(clampMaxSteps(Number.POSITIVE_INFINITY), undefined);
     assert.equal(clampMaxSteps(Number.NaN), undefined);
     assert.equal(clampMaxSteps('8' as unknown as number), undefined);

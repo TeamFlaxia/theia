@@ -1,25 +1,28 @@
 import type { ChatMessage, ChatRequest, StreamEvent } from '../core/types.ts';
 import type { TheiaDeps } from './compose.ts';
+import { readJsonBounded } from './body.ts';
+import {
+  clampMaxSteps,
+  corsHeaders,
+  sanitizeError,
+  validateModelId,
+} from './security.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_MESSAGES = 64;
 const MAX_CHARS = 64_000;
 
-function corsHeaders(): Record<string, string> {
-  return {
-    // Public demo. Tighten to THEIA_ALLOWED_ORIGIN when the service is embedded
-    // on a known host.
-    'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'content-type, accept',
-    'access-control-max-age': '86400',
-  };
-}
-
-function json(body: unknown, status = 200): Response {
+function json(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...corsHeaders() },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      ...headers,
+    },
   });
 }
 
@@ -38,6 +41,7 @@ function parseChatRequest(value: unknown): ChatRequest | null {
   if (!Array.isArray(record.messages) || record.messages.length === 0) return null;
   if (record.messages.length > MAX_MESSAGES) return null;
   if (!record.messages.every(isMessage)) return null;
+  if (record.model !== undefined && !validateModelId(record.model)) return null;
 
   let chars = 0;
   for (const message of record.messages as ChatMessage[]) {
@@ -48,23 +52,10 @@ function parseChatRequest(value: unknown): ChatRequest | null {
   return {
     messages: record.messages as ChatMessage[],
     model: typeof record.model === 'string' ? record.model : undefined,
-    conversationId: typeof record.conversationId === 'string' ? record.conversationId : undefined,
-    maxSteps: typeof record.maxSteps === 'number' ? record.maxSteps : undefined,
+    conversationId:
+      typeof record.conversationId === 'string' ? record.conversationId.slice(0, 128) : undefined,
+    maxSteps: clampMaxSteps(record.maxSteps),
   };
-}
-
-async function readJson(
-  request: Request,
-): Promise<{ ok: true; value: unknown } | { ok: false; status: number; error: string }> {
-  const length = Number(request.headers.get('content-length') ?? '0');
-  if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
-    return { ok: false, status: 413, error: 'payload_too_large' };
-  }
-  try {
-    return { ok: true, value: await request.json() };
-  } catch {
-    return { ok: false, status: 400, error: 'invalid_json' };
-  }
 }
 
 function sse(event: StreamEvent): string {
@@ -72,11 +63,17 @@ function sse(event: StreamEvent): string {
 }
 
 async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> {
-  const parsed = await readJson(request);
-  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const cors = corsHeaders(request.headers.get('origin'), deps.allowedOrigin);
+  const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
+  if (!contentType.startsWith('application/json')) {
+    return json({ error: 'unsupported_media_type' }, 415, cors);
+  }
+
+  const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status, cors);
 
   const chatRequest = parseChatRequest(parsed.value);
-  if (!chatRequest) return json({ error: 'invalid_chat_request' }, 400);
+  if (!chatRequest) return json({ error: 'invalid_chat_request' }, 400, cors);
 
   const abort = new AbortController();
   const onAbort = () => abort.abort();
@@ -99,10 +96,7 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
           if (event.type === 'done' || event.type === 'error') break;
         }
       } catch (error) {
-        send({
-          type: 'error',
-          message: error instanceof Error ? error.message : 'inference failed',
-        });
+        send({ type: 'error', message: sanitizeError(error) });
       } finally {
         request.signal.removeEventListener('abort', onAbort);
         try {
@@ -123,7 +117,7 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
       'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
-      ...corsHeaders(),
+      ...cors,
     },
   });
 }
@@ -131,32 +125,40 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
 /**
  * プラットフォーム非依存の HTTP ハンドラ。
  *
- * 入力は Web 標準の Request、出力は Web 標準の Response だけ。Cloudflare
- * Pages Functions / Node / Vite dev middleware / 将来の任意のホストから
- * 同じ関数を呼べる。
+ * 入力は Web 標準の Request、出力は Web 標準の Response だけ。
  */
 export async function handleApi(request: Request, deps: TheiaDeps): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
+  const origin = request.headers.get('origin');
+  const cors = corsHeaders(origin, deps.allowedOrigin);
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+    if (path !== '/api/chat' && path !== '/api/health') {
+      return json({ error: 'not_found', path }, 404, cors);
+    }
+    return new Response(null, { status: 204, headers: cors });
   }
 
   if (path === '/api/health' && request.method === 'GET') {
-    return json({
-      ok: true,
-      service: 'theia',
-      version: deps.version,
-      mode: deps.requestedMode,
-      inference: deps.inference.mode,
-      model: deps.inference.model,
-    });
+    return json(
+      {
+        ok: true,
+        service: 'theia',
+        version: deps.version,
+        mode: deps.requestedMode,
+        inference: deps.inference.mode,
+        degraded: deps.requestedMode === 'crowd' && deps.inference.mode !== 'crowd',
+        model: deps.inference.model,
+      },
+      200,
+      cors,
+    );
   }
 
   if (path === '/api/chat' && request.method === 'POST') {
     return handleChat(request, deps);
   }
 
-  return json({ error: 'not_found', path }, 404);
+  return json({ error: 'not_found', path }, 404, cors);
 }
