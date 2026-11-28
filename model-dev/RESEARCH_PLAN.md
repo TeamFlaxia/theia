@@ -33,6 +33,14 @@
 | RQ5 | 2 ノード + 2 expert で fan-out→reduce→commit を実機で通せるか | cross-repo E2E ログ + 収束データ | P0 |
 | RQ6 | 中央オーケストレータをホットパスから外すには何が必要か | 設計比較表 + 決定 | P1 |
 | RQ7 | 実統計 (confidence / latency / node id) を meta に反映するには | result スキーマ拡張 | P2 |
+| RQ8 | commit 生存という自己教師信号をどう永続化・学習に使うか | reliability store + テレメトリ + オフライン評価器 | P0（継続学習の起点） |
+| RQ9 | arXiv:2509.24372 の Evolution Strategies を LoRA expert 更新に使えるか | seed/報酬だけを交換する分散 ES の設計 | P1 |
+| RQ10 | Federated LoRA 系（FedWeIT / AF-FCL / UWA / FedEMA 等）の何を流用し、何が Theia と冲突するか | 比較表 + 採用決定 | P1 |
+
+> **継続学習の結論（調査済み）**: 最初に更新すべきはモデル重みではなく
+> **host 側の reliability / gate**。現状の Beta 事後はリクエスト内だけで破棄され、
+> `RoundStats` も未活用。まず信号を永続化し、学習前ベースラインを測る。
+> 詳細: `research/04-continual-learning.md`
 
 ---
 
@@ -80,9 +88,21 @@
 
 **詳細**: `research/03-central-bypass.md`
 
-### Phase D — 受入れ判定（RQ7 + 全体）
+### Phase D — 継続学習（RQ8–RQ10）
 
-**詳細**: `research/04-acceptance.md`
+| Step | 内容 | ゲート |
+|---|---|---|
+| D1 | `tokenProbs` を node が付与（T1/T2 を実計測） | geomean/coverage の不変条件 |
+| D2 | reliability を永続化し、リクエスト間で注入／書き戻し | 再生一致（T3）が壊れないこと |
+| D3 | `RoundStats` / `CommitRecord` をログ化し Brier / ECE / churn / stalled を計測 | 学習前ベースライン固定 |
+| D4 | gate パラメータをオフライン探索（ホットパスでは更新しない） | canary で生存率が改善 |
+| D5 | ES（2509.24372）と Federated LoRA の流用可否を実験で判定 | シード再現性と LoRA→GGUF 経路が成立 |
+
+**詳細**: `research/04-continual-learning.md`
+
+### Phase E — 受入れ判定（RQ7 + 全体）
+
+**詳細**: `research/05-acceptance.md`
 
 ---
 
