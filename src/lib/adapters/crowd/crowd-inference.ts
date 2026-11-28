@@ -398,9 +398,10 @@ export class CrowdInference implements InferencePort {
       messages: request.messages,
       model,
       phase: 'generate',
-      steps: 8,
-      maxNewTokens: 128,
-      maxSteps: clampMaxSteps(request.maxSteps),
+      // 内部テスト用のアルファ予算。0.6B dLLM wasm ノードに合わせた generation budget。
+      steps: 4,
+      maxNewTokens: 8,
+      maxSteps: clampMaxSteps(request.maxSteps) ?? 16,
     };
 
     let submitted: { taskIds: string[]; subscribeToken?: string };

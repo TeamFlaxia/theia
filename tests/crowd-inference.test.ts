@@ -54,7 +54,28 @@ describe('CrowdInference submission', () => {
     const body = JSON.parse(String(seen?.body));
     assert.equal(body.priority, 3);
     assert.equal(body.payload.phase, 'generate');
+    assert.equal(body.payload.steps, 4);
+    assert.equal(body.payload.maxNewTokens, 8);
+    assert.equal(body.payload.maxSteps, 16);
     assert.equal(new Headers(seen?.headers).get('authorization'), 'Bearer secret');
+  });
+
+  it('keeps an explicit maxSteps request override', async () => {
+    let seen: RequestInit | undefined;
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        seen = init;
+        return json({ taskId: 'task_override' });
+      }
+      return json({ status: 'done', result: { output: 'ok' } });
+    };
+    for await (const _event of adapter(fetchImpl).stream(
+      { ...request, maxSteps: 32 },
+      new AbortController().signal,
+    )) {
+      // drain
+    }
+    assert.equal(JSON.parse(String(seen?.body)).payload.maxSteps, 32);
   });
 
   it('rejects an unsafe task id without issuing a poll request', async () => {
