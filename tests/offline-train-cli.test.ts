@@ -34,6 +34,19 @@ function run(args: string[], command = ''): unknown {
 }
 
 describe('offline-train CLI', () => {
+  it('emits Rust-compatible JSON when --rust-cli is set', () => {
+    const es = run(['--task', 'es', '--rust-cli']) as {
+      samples: Array<{ seed?: number }>;
+    };
+    assert.equal(typeof es.samples[0].seed, 'number');
+
+    const sft = run(['--task', 'sft', '--rust-cli']) as {
+      examples?: unknown[];
+    };
+    assert.ok(Array.isArray(sft.examples));
+    assert.ok(sft.examples.length > 0);
+  });
+
   it('prints ES JSON to stdout by default', () => {
     const output = run(['--task', 'es', '--alpha', '0.25']) as {
       task: string;

@@ -19,6 +19,7 @@ const USAGE = `Usage: offline-train.mjs [options]
   --lr <number>         SFT / GRPO learning rate (default: 0.0001)
   --x <number>          caller-supplied cache activity (default: 0)
   --group-size <number> GRPO samples per group (default: 4)
+  --rust-cli            emit JSON accepted by friedflaxia-train directly
 `;
 
 function fail(message) {
@@ -40,9 +41,14 @@ function parseArgs(argv) {
     lr: 0.0001,
     x: 0,
     groupSize: 4,
+    rustCli: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === '--rust-cli') {
+      options.rustCli = true;
+      continue;
+    }
     if (token === '--help' || token === '-h') {
       process.stdout.write(USAGE);
       process.exit(0);
@@ -81,11 +87,13 @@ function parseArgs(argv) {
 function payloadFor(options, entries) {
   switch (options.task) {
     case 'es':
-      return { task: 'es', ...toEsRound(entries, options.alpha) };
+      return { task: 'es', ...toEsRound(entries, options.alpha, { rustCli: options.rustCli }) };
     case 'sft':
-      return toSftRound(entries, options.lr, options.x);
+      return toSftRound(entries, options.lr, options.x, { rustCli: options.rustCli });
     case 'grpo':
-      return toGrpoRound(entries, options.lr, options.x, options.groupSize);
+      return toGrpoRound(entries, options.lr, options.x, options.groupSize, {
+        rustCli: options.rustCli,
+      });
     default:
       return fail('unknown_task');
   }
