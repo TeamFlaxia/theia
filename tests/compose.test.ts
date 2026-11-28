@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createDeps } from '../src/lib/server/compose.ts';
+import { createDeps, type TheiaDeps } from '../src/lib/server/compose.ts';
 
 const baseEnv = {
   THEIA_INFERENCE_MODE: 'crowd',
@@ -8,6 +8,14 @@ const baseEnv = {
   CROWD_API_KEY: 'k',
   THEIA_DEMO_DELAY_MS: '0',
 };
+
+/** FallbackInference が包んでいる 1 次アダプタの設定を検査する。 */
+function ensembleOptions(deps: TheiaDeps): { sendExpert?: boolean; experts?: string[] } {
+  return (
+    (deps.inference as unknown as { primary?: { sendExpert?: boolean; experts?: string[] } })
+      .primary ?? {}
+  );
+}
 
 describe('compose configuration', () => {
   it('trims the inference mode', () => {
@@ -56,6 +64,54 @@ describe('compose configuration', () => {
 
   it('rejects out-of-range numeric settings instead of silently clamping', () => {
     const deps = createDeps({ ...baseEnv, THEIA_CROWD_REPLICAS: '100' });
+    assert.equal(deps.inference.mode, 'demo');
+    assert.equal(deps.degradedReason, 'crowd_config_invalid');
+  });
+
+  it('sends expert only when THEIA_ENSEMBLE_SEND_EXPERT=1', () => {
+    const off = createDeps({ ...baseEnv, THEIA_ENSEMBLE: '1' });
+    assert.equal(ensembleOptions(off).sendExpert, false);
+    assert.equal(off.degradedReason, undefined);
+
+    const on = createDeps({
+      ...baseEnv,
+      THEIA_ENSEMBLE: '1',
+      THEIA_ENSEMBLE_SEND_EXPERT: ' 1 ',
+    });
+    assert.equal(ensembleOptions(on).sendExpert, true);
+    assert.equal(on.degradedReason, undefined);
+  });
+
+  it('accepts SDK-formatted expert ids', () => {
+    const longId = 'a'.repeat(51);
+    const deps = createDeps({
+      ...baseEnv,
+      THEIA_ENSEMBLE: '1',
+      THEIA_ENSEMBLE_EXPERTS: ` code-math , ${longId}`,
+    });
+    assert.equal(deps.degradedReason, undefined);
+    assert.deepEqual(ensembleOptions(deps).experts, ['code-math', longId]);
+  });
+
+  it('degrades to demo when an expert id is outside the SDK format', () => {
+    for (const experts of [
+      'Code',
+      'bad id',
+      '-code',
+      'code-',
+      'code--math',
+      'a'.repeat(52),
+      'コード',
+      ',,,',
+    ]) {
+      const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE: '1', THEIA_ENSEMBLE_EXPERTS: experts });
+      assert.equal(deps.inference.mode, 'demo', experts);
+      assert.equal(deps.degradedReason, 'crowd_config_invalid', experts);
+    }
+  });
+
+  it('validates expert ids even when the ensemble is not enabled', () => {
+    const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE_EXPERTS: 'bad id' });
     assert.equal(deps.inference.mode, 'demo');
     assert.equal(deps.degradedReason, 'crowd_config_invalid');
   });

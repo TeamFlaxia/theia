@@ -92,6 +92,7 @@ describe('EnsembleInference', () => {
     const firstPayload = bodies[0].payload as Record<string, unknown>;
     assert.equal(firstPayload.phase, 'denoise');
     assert.equal(firstPayload.round, 1);
+    assert.equal(firstPayload.expert, undefined);
     assert.ok(firstPayload.canvas);
   });
 
@@ -133,6 +134,58 @@ describe('EnsembleInference', () => {
       draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
     });
     const events = await collect(adapter);
+    const tokens = events
+      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
+      .map((event) => event.token)
+      .join('');
+    assert.ok(!tokens.includes('BAD'));
+    assert.equal(tokens, 'OK');
+  });
+
+  it("sends the task expert and drops deltas claiming another task's expert", async () => {
+    const payloads: Record<string, Record<string, unknown>> = {};
+    let currentPayload: Record<string, any> = {};
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        const body = JSON.parse(String(init?.body)) as Record<string, any>;
+        currentPayload = body.payload;
+        const taskId = `task_${String(currentPayload.expert)}`;
+        payloads[taskId] = currentPayload;
+        return json({ taskId });
+      }
+      const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
+      const canvas = currentPayload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      if (taskId === 'task_code' && currentPayload.round === 1) {
+        return json({
+          status: 'done',
+          result: {
+            deltas: [
+              // task_code が task_math の expert 名を名乗るデルタは捨てられるべき。
+              delta('spoof', 'math', canvas.version, 1, [span.start, span.end], 'BAD'),
+              delta('good', 'code', canvas.version, 1, [span.start, span.end], 'OK'),
+            ],
+          },
+        });
+      }
+      return json({ status: 'done', result: { deltas: [] } });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      maxRounds: 2,
+      experts: ['code', 'math'],
+      sendExpert: true,
+      draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
+    });
+    const events = await collect(adapter);
+    assert.equal(payloads.task_code?.expert, 'code');
+    assert.equal(payloads.task_math?.expert, 'math');
     const tokens = events
       .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
       .map((event) => event.token)

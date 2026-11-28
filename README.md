@@ -12,8 +12,9 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 > `THEIA_INFERENCE_MODE=crowd` で有効化でき、接続できない場合は demo に
 > フォールバックして `meta.notice` に理由を出します。
 > Delta Canvas の host reducer は `THEIA_ENSEMBLE=1` の opt-in です。
-> LoRA expert は Crowd 側で未配布のため、現状は expert を送らず base のみを
-> 使用します（`THEIA_ENSEMBLE_EXPERTS` は T5 以降の設定）。
+> LoRA expert は既定で送らず base のみを使用します。`THEIA_ENSEMBLE_SEND_EXPERT=1`
+> で payload に `expert` を載せられますが、Crowd 側の T5（LoRA adapter pin と
+> `theia-expert-*` capability の配布）が必要です。
 
 ---
 
@@ -75,25 +76,26 @@ npm run serve:node   # http://localhost:3100 （dist + /api を同一プロセ�
 
 ## 環境変数
 
-| 変数                         | 既定              | 説明                                           |
-| ---------------------------- | ----------------- | ---------------------------------------------- |
-| `THEIA_INFERENCE_MODE`       | `demo`            | `demo` または `crowd`                          |
-| `THEIA_MODEL`                | `theia-demo-2b`   | UI に表示するモデル名                          |
-| `THEIA_DEMO_DELAY_MS`        | `18`              | demo のトークン間隔（テストでは 0）            |
-| `CROWD_ORCHESTRATOR_URL`     | —                 | Crowd orchestrator のルート                    |
-| `CROWD_API_KEY`              | —                 | Crowd の API キー（secret）                    |
-| `THEIA_CROWD_WORKLOAD`       | `theia-inference` | 投入する workload 名                           |
-| `THEIA_ALLOWED_ORIGIN`       | —                 | 設定時はこの Origin 以外を 403 で拒否          |
-| `THEIA_CROWD_ALLOWED_HOSTS`  | —                 | Crowd ホスト許可リスト（空の明示値は全拒否）   |
-| `THEIA_CROWD_REPLICAS`       | `1`               | ヘッジ用レプリカ数（1〜4）                     |
-| `THEIA_CROWD_POLL_MS`        | `25`              | 初回ポーリング間隔                             |
-| `THEIA_CROWD_MAX_POLL_MS`    | `600`             | ポーリング間隔の上限                           |
-| `THEIA_CROWD_TIMEOUT_MS`     | `120000`          | end-to-end 期限                                |
-| `THEIA_CROWD_FIRST_EVENT_MS` | `8000`            | 最初の Crowd 応答までの予算（超過で demo へ）  |
-| `THEIA_ENSEMBLE`             | —                 | `1` で Delta Canvas の host reducer を有効化   |
-| `THEIA_ENSEMBLE_EXPERTS`     | `base`            | fan-out する expert ID（カンマ区切り）         |
-| `THEIA_ENSEMBLE_MAX_ROUNDS`  | `8`               | denoise ラウンド上限                           |
-| `THEIA_CROWD_SUBSCRIBE`      | —                 | `1` で WS subscribe によるトークン受信を有効化 |
+| 変数                         | 既定              | 説明                                                 |
+| ---------------------------- | ----------------- | ---------------------------------------------------- |
+| `THEIA_INFERENCE_MODE`       | `demo`            | `demo` または `crowd`                                |
+| `THEIA_MODEL`                | `theia-demo-2b`   | UI に表示するモデル名                                |
+| `THEIA_DEMO_DELAY_MS`        | `18`              | demo のトークン間隔（テストでは 0）                  |
+| `CROWD_ORCHESTRATOR_URL`     | —                 | Crowd orchestrator のルート                          |
+| `CROWD_API_KEY`              | —                 | Crowd の API キー（secret）                          |
+| `THEIA_CROWD_WORKLOAD`       | `theia-inference` | 投入する workload 名                                 |
+| `THEIA_ALLOWED_ORIGIN`       | —                 | 設定時はこの Origin 以外を 403 で拒否                |
+| `THEIA_CROWD_ALLOWED_HOSTS`  | —                 | Crowd ホスト許可リスト（空の明示値は全拒否）         |
+| `THEIA_CROWD_REPLICAS`       | `1`               | ヘッジ用レプリカ数（1〜4）                           |
+| `THEIA_CROWD_POLL_MS`        | `25`              | 初回ポーリング間隔                                   |
+| `THEIA_CROWD_MAX_POLL_MS`    | `600`             | ポーリング間隔の上限                                 |
+| `THEIA_CROWD_TIMEOUT_MS`     | `120000`          | end-to-end 期限                                      |
+| `THEIA_CROWD_FIRST_EVENT_MS` | `8000`            | 最初の Crowd 応答までの予算（超過で demo へ）        |
+| `THEIA_ENSEMBLE`             | —                 | `1` で Delta Canvas の host reducer を有効化         |
+| `THEIA_ENSEMBLE_EXPERTS`     | `base`            | fan-out する expert ID（カンマ区切り、SDK 形式のみ） |
+| `THEIA_ENSEMBLE_SEND_EXPERT` | —                 | `1` で payload に `expert` を送信（T5 以降）         |
+| `THEIA_ENSEMBLE_MAX_ROUNDS`  | `8`               | denoise ラウンド上限                                 |
+| `THEIA_CROWD_SUBSCRIBE`      | —                 | `1` で WS subscribe によるトークン受信を有効化       |
 
 `.env.example` を参照。Cloudflare では secret を使う:
 
@@ -187,6 +189,22 @@ src/lib/core/               canvas / delta / confidence / convergence / ensemble
 WebSocket から progress token を受け取ります（利用できない場合はポーリングへ
 退避）。Delta Canvas を使う場合は `phase:'denoise'` と `canvas`（最大 16,000
 文字）/ `round` / `steps` を送り、`result.deltas` を host が reduce します。
+
+### LoRA expert（T5 以降）
+
+`THEIA_ENSEMBLE=1` に加えて `THEIA_ENSEMBLE_SEND_EXPERT=1` を設定すると、
+各 fan-out タスクの payload に `expert` を載せ、返った delta のうち
+**そのタスクに割り当てた expert 名のものだけ**を reducer に渡します（別タスクの
+expert を名乗る delta は捨てます）。既定は未設定（false）で、payload に
+`expert` を送らない安全な動作です。
+
+前提は Crowd 側が T5 で LoRA adapter を配布していることです。ノードは
+`THEIA_LORA_ADAPTERS` による adapter pin と `theia-expert-<id>` capability を
+持つ必要があります。adapter を読み込んだノードは expert なしの payload を
+拒否するため、pin を有効にしたノードにはこのフラグも合わせて設定してください。
+`THEIA_ENSEMBLE_EXPERTS` の ID は `@flaxia/sdk` と同じ形式（半角小文字英数字と
+ハイフン、最大 51 文字）で、不正な値は `crowd_config_invalid` として demo へ
+退避します。
 
 ---
 

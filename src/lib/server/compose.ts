@@ -21,6 +21,7 @@ export interface TheiaEnv {
   THEIA_CROWD_FIRST_EVENT_MS?: string;
   THEIA_ENSEMBLE?: string;
   THEIA_ENSEMBLE_EXPERTS?: string;
+  THEIA_ENSEMBLE_SEND_EXPERT?: string;
   THEIA_ENSEMBLE_MAX_ROUNDS?: string;
   THEIA_CROWD_SUBSCRIBE?: string;
 }
@@ -38,6 +39,25 @@ export interface TheiaDeps {
 
 export const THEIA_VERSION = '0.1.0';
 export const DEFAULT_MODEL = 'theia-demo-2b';
+
+/** @flaxia/sdk の isTheiaExpertId と同じ形式（小文字英数字とハイフン、最大 51 文字）。 */
+const EXPERT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_EXPERT_ID_CHARS = 51;
+
+function parseExperts(value: string | undefined): string[] | undefined {
+  if (value === undefined || value.trim() === '') return undefined;
+  const experts = value
+    .split(',')
+    .map((expert) => expert.trim())
+    .filter(Boolean);
+  if (
+    experts.length === 0 ||
+    experts.some((expert) => expert.length > MAX_EXPERT_ID_CHARS || !EXPERT_ID.test(expert))
+  ) {
+    throw new Error('crowd_config_invalid');
+  }
+  return experts;
+}
 
 function parseDelay(value: string | undefined): number | undefined {
   if (!value) return undefined;
@@ -100,6 +120,7 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
     const workload = env.THEIA_CROWD_WORKLOAD?.trim() || 'theia-inference';
     const timeoutMs = parseBounded(env.THEIA_CROWD_TIMEOUT_MS, 1, 3_600_000);
     const firstEventTimeoutMs = parseBounded(env.THEIA_CROWD_FIRST_EVENT_MS, 1, 3_600_000);
+    const experts = parseExperts(env.THEIA_ENSEMBLE_EXPERTS);
     const shared = { baseUrl: crowdUrl, apiKey: crowdKey, model, workload, allowedHosts: hosts };
     const ensemble = (env.THEIA_ENSEMBLE ?? '').trim().toLowerCase() === '1';
     const crowd = ensemble
@@ -107,9 +128,8 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
           ...shared,
           pollIntervalMs,
           timeoutMs,
-          experts: env.THEIA_ENSEMBLE_EXPERTS?.split(',')
-            .map((expert) => expert.trim())
-            .filter(Boolean),
+          experts,
+          sendExpert: (env.THEIA_ENSEMBLE_SEND_EXPERT ?? '').trim().toLowerCase() === '1',
           maxRounds: parseBounded(env.THEIA_ENSEMBLE_MAX_ROUNDS, 1, 128),
         })
       : new CrowdInference({

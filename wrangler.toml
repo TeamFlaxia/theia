@@ -17,8 +17,13 @@ THEIA_MODEL = "theia-demo-2b"
 # THEIA_CROWD_TIMEOUT_MS = "120000"
 # THEIA_CROWD_FIRST_EVENT_MS = "8000"
 # THEIA_ENSEMBLE = "1"
+# Expert IDs: SDK format (lowercase alphanumeric and hyphens, up to 51 chars).
 # THEIA_ENSEMBLE_EXPERTS = "code,math"
 # THEIA_ENSEMBLE_MAX_ROUNDS = "8"
+# LoRA experts (T5+ only). Off by default: no `expert` in the payload.
+# Requires Crowd nodes with THEIA_LORA_ADAPTERS pins and theia-expert-* capabilities;
+# adapter-loaded nodes reject expert-less payloads.
+# THEIA_ENSEMBLE_SEND_EXPERT = "1"
 # THEIA_CROWD_SUBSCRIBE = "1"
 
 # Secrets (set with `wrangler pages secret put <NAME> --project-name theia`):
