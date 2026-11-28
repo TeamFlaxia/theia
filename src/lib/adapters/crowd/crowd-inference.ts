@@ -36,6 +36,20 @@ export class CrowdUnavailableError extends Error {
 const MAX_RESPONSE_BYTES = 128_000;
 const encoder = new TextEncoder();
 
+/**
+ * ログ用のエラー詳細を安全に整える。
+ * env CROWD_API_KEY 由来のキー値と URL をマスクし、最大 160 文字に制限する。
+ * headers / body などのオブジェクトは文字列化しない。
+ */
+function safeErrorDetail(value: unknown, apiKey: string): string {
+  const raw =
+    value instanceof Error ? value.message : typeof value === 'string' ? value : '';
+  let text = raw;
+  if (apiKey) text = text.split(apiKey).join('<redacted>');
+  text = text.replace(/https?:\/\/[^\s"'<>)\]]+/gi, '<redacted>');
+  return text.slice(0, 160);
+}
+
 /** エラー応答から code 文字列だけを安全に取り出す（最大 100 文字、失敗時は空文字）。 */
 async function safeErrorCode(response: Response): Promise<string> {
   try {
@@ -229,6 +243,10 @@ export class CrowdInference implements InferencePort {
           console.error(
             'crowd_submit_fetch_failed',
             error instanceof Error ? error.name : 'unknown',
+            {
+              message: safeErrorDetail(error, this.apiKey),
+              cause: safeErrorDetail((error as { cause?: unknown } | null)?.cause, this.apiKey),
+            },
           );
         }
         throw error;
