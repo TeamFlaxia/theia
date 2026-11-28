@@ -36,7 +36,7 @@ async function collect(
 }
 
 describe('CrowdInference submission', () => {
-  it('sends a hardened request: https submit, redirect error, interactive priority', async () => {
+  it('sends a hardened request: https submit, redirect manual, interactive priority', async () => {
     let seen: RequestInit | undefined;
     const fetchImpl: FetchImpl = async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
@@ -49,7 +49,7 @@ describe('CrowdInference submission', () => {
     assert.equal(events[0].type, 'meta');
     assert.equal(events.at(-1)?.type, 'done');
     assert.equal(seen?.method, 'POST');
-    assert.equal((seen as any).redirect, 'error');
+    assert.equal((seen as any).redirect, 'manual');
     assert.ok(seen?.signal, 'submit must carry an abort signal');
     const body = JSON.parse(String(seen?.body));
     assert.equal(body.priority, 3);
@@ -65,6 +65,29 @@ describe('CrowdInference submission', () => {
       return json({ status: 'done' });
     };
     await assert.rejects(() => collect(adapter(fetchImpl)), /crowd_unavailable/);
+    assert.equal(polls, 0);
+  });
+
+  it('treats a 302 submit response as crowd_unavailable without following it', async () => {
+    let polls = 0;
+    const fetchImpl: FetchImpl = async (url, init) => {
+      assert.equal((init as RequestInit).redirect, 'manual');
+      if (url.endsWith('/crowd/tasks')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://attacker.example/steal' },
+        });
+      }
+      polls += 1;
+      return json({ status: 'done', result: { output: 'ok' } });
+    };
+    await assert.rejects(
+      () => collect(adapter(fetchImpl)),
+      (error: unknown) => {
+        assert.equal((error as Error).message, 'crowd_unavailable');
+        return true;
+      },
+    );
     assert.equal(polls, 0);
   });
 
@@ -109,6 +132,21 @@ describe('CrowdInference polling', () => {
     assert.equal(count, 3);
     const done = events.at(-1);
     assert.equal(done?.type, 'done');
+  });
+
+  it('treats a 302 poll response as a terminal crowd_unavailable', async () => {
+    let polls = 0;
+    const fetchImpl: FetchImpl = async (url, init) => {
+      assert.equal((init as RequestInit).redirect, 'manual');
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_redirect' });
+      polls += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://attacker.example/steal' },
+      });
+    };
+    await assert.rejects(() => collect(adapter(fetchImpl)), /crowd_unavailable/);
+    assert.equal(polls, 1);
   });
 
   it('stops immediately when the caller aborts', async () => {

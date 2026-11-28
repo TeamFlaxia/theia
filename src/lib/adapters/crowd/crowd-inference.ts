@@ -233,7 +233,7 @@ export class CrowdInference implements InferencePort {
               priority: 3,
             }),
             signal: parent,
-            redirect: 'error',
+            redirect: 'manual',
           }),
           guard.promise,
         ]);
@@ -249,6 +249,12 @@ export class CrowdInference implements InferencePort {
           );
         }
         throw error;
+      }
+      // Cloudflare Workers の fetch は redirect:'error' に対応しないため、
+      // manual + ステータス確認で扱う。Location / URL / headers はログに残さない。
+      if (response.status >= 300 && response.status <= 399) {
+        console.error('crowd_submit_redirect', response.status);
+        throw new CrowdUnavailableError();
       }
       if (!response.ok) {
         console.error('crowd_submit_http', response.status, await safeErrorCode(response));
@@ -321,8 +327,13 @@ export class CrowdInference implements InferencePort {
       try {
         const response = await this.doFetch(
           `${this.baseUrl}/crowd/tasks/${encodeURIComponent(taskId)}`,
-          { headers: this.headers(), signal: timed.signal, redirect: 'error' },
+          { headers: this.headers(), signal: timed.signal, redirect: 'manual' },
         );
+        if (response.status >= 300 && response.status <= 399) {
+          console.error('crowd_poll_redirect', response.status);
+          terminal = true;
+          throw new CrowdUnavailableError();
+        }
         if (!response.ok) {
           if (response.status >= 500 || response.status === 429) {
             attempt += 1;
