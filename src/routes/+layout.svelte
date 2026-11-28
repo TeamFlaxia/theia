@@ -1,7 +1,7 @@
 <script lang="ts">
 import '../app.css';
 import { onMount } from 'svelte';
-import { initCrowdNode } from '$lib/crowd-node.ts';
+import { initCrowdNode } from '#lib/crowd-node.ts';
 
 let { children } = $props();
 
