@@ -42,6 +42,32 @@ async function collect(
   return events;
 }
 
+describe('EnsembleInference request canvas', () => {
+  it('builds the canvas from the user message when no draft is given', async () => {
+    let seenCanvas: { text: string; spans: unknown[] } | undefined;
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        const payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
+        seenCanvas = payload.canvas;
+        return json({ taskId: 'task_draft' });
+      }
+      return json({ status: 'done', result: { deltas: [] } });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      maxRounds: 1,
+      experts: ['base'],
+    });
+    await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+    assert.ok(seenCanvas);
+    assert.match(seenCanvas!.text, /hi ::/);
+    assert.equal(seenCanvas!.spans.length, 3);
+  });
+});
+
 describe('EnsembleInference', () => {
   it('fans out denoise rounds and streams committed spans', async () => {
     const bodies: Record<string, unknown>[] = [];

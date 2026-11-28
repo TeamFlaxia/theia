@@ -40,14 +40,27 @@ interface TaskRecord {
   result?: unknown;
 }
 
-const DEFAULT_DRAFT: DraftCanvas = {
-  text: 'Theia ____ ____ ____',
-  spans: [
-    { id: 's1', start: 6, end: 10 },
-    { id: 's2', start: 11, end: 15 },
-    { id: 's3', start: 16, end: 20 },
-  ],
-};
+/** リクエストから canvas を作る。末尾のスロットを expert が埋める。 */
+function draftFromRequest(request: ChatRequest): DraftCanvas {
+  let prompt = '';
+  for (let index = request.messages.length - 1; index >= 0; index -= 1) {
+    if (request.messages[index].role === 'user') {
+      prompt = request.messages[index].content.trim();
+      break;
+    }
+  }
+  prompt = prompt.replace(/\s+/g, ' ').slice(0, 500) || 'Theia';
+  const prefix = `${prompt} ::`;
+  const slots = ['____', '____', '____'];
+  const text = `${prefix} ${slots.join(' ')}`;
+  let cursor = prefix.length + 1;
+  const spans = slots.map((slot, index) => {
+    const span = { id: `s${index + 1}`, start: cursor, end: cursor + slot.length };
+    cursor += slot.length + 1;
+    return span;
+  });
+  return { text, spans };
+}
 const MAX_RESPONSE_BYTES = 512_000;
 
 /**
@@ -65,7 +78,7 @@ export class EnsembleInference implements InferencePort {
   private readonly workload: string;
   private readonly experts: string[];
   private readonly sendExpert: boolean;
-  private readonly draft: DraftCanvas;
+  private readonly draft?: DraftCanvas;
   private readonly maxRounds: number;
   private readonly steps: number;
   private readonly pollIntervalMs: number;
@@ -80,8 +93,9 @@ export class EnsembleInference implements InferencePort {
     this.workload = options.workload ?? 'theia-inference';
     this.experts = options.experts && options.experts.length > 0 ? options.experts : ['base'];
     this.sendExpert = options.sendExpert ?? false;
-    this.draft = options.draft ?? DEFAULT_DRAFT;
-    if (this.draft.text.length > 16_000) throw new Error('draft_canvas_too_large');
+    if (options.draft && options.draft.text.length > 16_000)
+      throw new Error('draft_canvas_too_large');
+    this.draft = options.draft;
     this.maxRounds = positiveOr(options.maxRounds, 8);
     this.steps = positiveOr(options.steps, 8);
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
@@ -166,18 +180,23 @@ export class EnsembleInference implements InferencePort {
     }
   }
 
-  private meta(round: number, stats: RoundStats): SwarmMeta {
+  private meta(
+    round: number,
+    stats: RoundStats,
+    activeExperts: readonly string[],
+    model: string,
+  ): SwarmMeta {
     return {
       engine: 'crowd',
-      model: this.model,
-      paths: this.experts.length,
-      nodes: this.experts.map((expert, index) => ({
+      model,
+      paths: Math.max(1, activeExperts.length),
+      nodes: (activeExperts.length > 0 ? activeExperts : ['base']).map((expert) => ({
         id: expert,
         label: expert,
-        weight: Number((1 / this.experts.length).toFixed(3)),
-        confidence: 0.5,
-        status: 'committed',
-        latencyMs: index * 10,
+        weight: Number((1 / Math.max(1, activeExperts.length)).toFixed(3)),
+        confidence: stats.received > 0 ? 0.5 : 0,
+        status: stats.received > 0 ? 'committed' : 'dropped',
+        latencyMs: 0,
       })),
       merge: {
         rule: 'confidence-count',
@@ -187,10 +206,10 @@ export class EnsembleInference implements InferencePort {
           {
             step: round,
             totalSteps: this.maxRounds,
-            committed: Number(stats.committedSpans ?? 0),
-            masked: Number(stats.openSpans ?? 0),
-            confidence: Number(stats.agreement ?? 0),
-            activeNodes: this.experts.length,
+            committed: stats.committedSpans,
+            masked: stats.openSpans,
+            confidence: stats.agreement,
+            activeNodes: activeExperts.length,
           },
         ],
       },
@@ -198,7 +217,9 @@ export class EnsembleInference implements InferencePort {
   }
 
   async *stream(request: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
-    let state = createEnsemble(this.draft.text, this.draft.spans, {
+    const model = request.model ?? this.model;
+    const draft = this.draft ?? draftFromRequest(request);
+    let state = createEnsemble(draft.text, draft.spans, {
       round: 0,
       config: this.config,
     });
@@ -212,7 +233,7 @@ export class EnsembleInference implements InferencePort {
           this.submit(
             {
               messages: request.messages,
-              model: request.model ?? this.model,
+              model,
               phase: 'denoise',
               canvas: snap,
               ...(this.sendExpert ? { expert } : {}),
@@ -252,12 +273,23 @@ export class EnsembleInference implements InferencePort {
         allowedExperts: this.sendExpert ? dispatched.map((entry) => entry.expert) : undefined,
         config: this.config,
       });
-      if (batches.every((batch) => batch.length === 0)) {
+      if (
+        batches.every((batch) => batch.length === 0) ||
+        (result.stats.received === 0 && result.stats.commits === 0)
+      ) {
         // 全 expert が何も返さない場合は成功として振る舞わず、demo へ退避させる。
         throw new Error('crowd_unavailable');
       }
       state = result.state;
-      yield { type: 'meta', meta: this.meta(round, result.stats) };
+      yield {
+        type: 'meta',
+        meta: this.meta(
+          round,
+          result.stats,
+          dispatched.map((entry) => entry.expert),
+          model,
+        ),
+      };
 
       for (const commit of result.commits) {
         for (const chunk of chunkText(commit.text)) {
