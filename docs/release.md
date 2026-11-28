@@ -66,6 +66,15 @@ GitHub Repository secrets に以下を設定してください（値はリポジ
 提供されます。手動で配置したい場合は Actions タブの `Deploy Theia Alpha to
 Cloudflare Pages` を `workflow_dispatch` で起動し、`branch` を指定します。
 
+デプロイ workflow は Flaxia で使っている Crowd 認証を再利用します。Org secret
+`CROWD_API_KEY` をこのリポジトリにも公開しておくと、Pages の
+`CROWD_API_KEY` / `CROWD_ORCHESTRATOR_URL` / `THEIA_INFERENCE_MODE=crowd` /
+`THEIA_CROWD_ALLOWED_HOSTS` が自動設定され、配置された Theia はdemo ではなく
+Crowd の実 dLLM にタスクを投げます（`THEIA_ENSEMBLE` は既定のまま off なので
+base モデル 1 つで generate します）。キーが見えない場合は workflow が
+`crowd_api_key_missing` で失敗します。demo に戻したい場合は Pages の
+`THEIA_INFERENCE_MODE` を `demo` に変更して再デプロイしてください。
+
 ## 手動デプロイ（CD を使わない場合）
 
 ```bash
