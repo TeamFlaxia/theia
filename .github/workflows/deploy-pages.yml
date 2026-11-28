@@ -67,24 +67,6 @@ jobs:
 
       - run: npm run build
 
-      # Reuse the Crowd credentials already configured for Flaxia. The Org
-      # secret must be available to this repository; its value is never printed.
-      - name: Configure real Crowd engine credentials
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CROWD_API_KEY: ${{ secrets.CROWD_API_KEY }}
-        run: |
-          if [ -z "$CROWD_API_KEY" ]; then
-            echo "crowd_api_key_missing: make the Org secret CROWD_API_KEY available to this repo"
-            exit 1
-          fi
-          printf '%s' "$CROWD_API_KEY" | npx wrangler pages secret put CROWD_API_KEY --project-name theia
-          printf '%s' 'https://crowd.flaxia.app' | npx wrangler pages secret put CROWD_ORCHESTRATOR_URL --project-name theia
-          printf '%s' 'crowd' | npx wrangler pages secret put THEIA_INFERENCE_MODE --project-name theia
-          printf '%s' 'crowd.flaxia.app' | npx wrangler pages secret put THEIA_CROWD_ALLOWED_HOSTS --project-name theia
-          echo "crowd_runtime_configured"
-
       - name: Deploy to Cloudflare Pages
         id: deploy
         uses: cloudflare/wrangler-action@v4
