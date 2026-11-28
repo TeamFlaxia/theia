@@ -12,7 +12,7 @@ GGUF として pin するまでの仕様。**モデル選択・品質比較は�
 | 2   | SFT    | A2D checkpoint + データ | **`.models/sft/<id>`**         | `examples/a2d/bd3lm/sft.py`                         |
 | 3   | GGUF   | **SFT 出力**            | `qwen3-dllm` GGUF              | `../friedflaxia/tools/convert_dllm.py --quant q4_0` |
 | 4   | pin    | GGUF + SHA-256          | Crowd 配置可能                 | `model-manifest.json` + SDK id + Coordinator warm   |
-| 5   | 配線   | pin                     | denoise fan-out + host reducer | Theia `CrowdInference`                              |
+| 5   | 配線   | pin                     | denoise fan-out + host reducer | Theia `EnsembleInference`                           |
 
 `llama-quantize` は**使わない**（`qwen3-dllm` は llama.cpp 標準 arch ではなく、
 変換スクリプトが量子化済みテンソルを直接書く 1 段階方式）。
