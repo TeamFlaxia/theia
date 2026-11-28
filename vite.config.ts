@@ -1,12 +1,12 @@
-import { cpSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import type { Connect } from 'vite';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { originFrom, sendWebResponse, toWebRequest } from './server/http-adapter.ts';
-import { CROWD_NODE_VERSION, crowdNodeEntry } from './src/lib/crowd-node.ts';
+import { crowdNodeEntry } from './src/lib/crowd-node.ts';
 import { createDeps } from './src/lib/server/compose.ts';
 import { handleApi } from './src/lib/server/handler.ts';
 import { apiFailure } from './src/lib/server/http-error.ts';
@@ -73,39 +73,7 @@ const crowdMime: Record<string, string> = {
   svg: 'image/svg+xml',
 };
 
-/**
- * `@flaxia/node` のビルド済み dist をバージョン付きパスへそのまま配置する。
- * index.js は相対 import と `new URL(..., import.meta.url)` で wasm / worker
- * を読むため、再バンドルせずファイル構成を保つ。2 つの wasm
- * （通常版と scalar 版）も個別のアセットとして残す。
- */
-function crowdNodeAssets(): Plugin {
-  return {
-    name: 'crowd-node-assets',
-    apply: 'build',
-    closeBundle() {
-      if (!existsSync(crowdNodeSrc)) throw new Error('@flaxia/node is not installed; run npm ci');
-      const dest = resolve('dist', `crowd/v${CROWD_NODE_VERSION}-0`);
-      rmSync(dest, { recursive: true, force: true });
-      cpSync(crowdNodeSrc, dest, {
-        recursive: true,
-        filter: (src) =>
-          !/(^|[\\/])__tests__([\\/]|$)/.test(src) &&
-          !/\.d\.ts(\.map)?$/.test(src) &&
-          !/\.map$/.test(src),
-      });
-      for (const wasm of ['friedflaxia_wasm_bg.wasm', 'friedflaxia_wasm_bg.scalar.wasm']) {
-        const file = join(dest, wasm);
-        if (!existsSync(file) || !statSync(file).isFile()) {
-          throw new Error(`Crowd node asset missing: ${wasm}`);
-        }
-      }
-      console.log(`Crowd node ${CROWD_NODE_VERSION} copied to dist/crowd/v${CROWD_NODE_VERSION}-0`);
-    },
-  };
-}
-
-/** dev では静的コピーStep がないため、同じパスを node_modules から配信する。 */
+/** dev ではビルド後のコピーがないため、同じパスを node_modules から配信する。 */
 function crowdNodeDev(): Plugin {
   return {
     name: 'crowd-node-dev',
@@ -151,7 +119,6 @@ export default defineConfig(({ mode }) => {
         files: { assets: 'public' },
       }),
       tailwindcss(),
-      crowdNodeAssets(),
       crowdNodeDev(),
     ],
     server: { port: 3100 },

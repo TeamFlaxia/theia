@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite dev --port 3100",
-    "build": "svelte-kit sync && vite build",
+    "build": "svelte-kit sync && vite build && node scripts/crowd-postbuild.mjs",
     "preview": "vite preview --port 3100",
     "typecheck": "svelte-kit sync && tsc --noEmit",
     "validate:spec": "node --experimental-strip-types model-dev/scripts/check.mjs model-dev/model.json",
