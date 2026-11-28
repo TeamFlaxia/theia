@@ -18,6 +18,12 @@
 （E2E のサイレント skip を許しません）。Theia repo には vendored な
 FriedFlaxia の commit pin がないため、CI と同じ `main` ref を使います。
 
+タグトリガーの CD / Release は、`theia-v<version>` というタグが `package.json`
+の `version` と完全一致することを前提にしています（不一致なら workflow は
+失敗します）。**現時点で存在するタグは `theia-v0.1.0-alpha.1` だけで、コード側は
+`0.1.0-alpha.2` です。** タグトリガーのリリース / CD を動かすには
+`theia-v0.1.0-alpha.2` のタグを別途作成して push する必要があります。
+
 バージョンを上げるときは、以下をすべて同じ値に揃えます。
 - `package.json` の `version`
 - `package-lock.json` のルート `version`（2 箇所。`npm ci` の整合性のため）
@@ -47,9 +53,21 @@ git push origin theia-v0.1.0-alpha.2
 `.github/workflows/deploy-pages.yml` は `theia-v*` のタグ push と
 `workflow_dispatch` で動きます。lint / typecheck / cross-repo Rust CLI E2E /
 `npm run validate:base` / `npm run validate:adapters -- --verify-download` /
-`npm run build` をすべて通したあと、`--branch=alpha` で Pages に配置します。
-**production branch (main) は上書きしません。** 配置先は
-`https://alpha.<project>.pages.dev` です。
+`npm run build` をすべて通したあと、既定では `--branch=alpha` で Pages に
+配置します。alpha ブランチの配置先は `https://alpha.<project>.pages.dev` の
+プレビュー URL です。
+
+ただし **Pages の Secret / 環境変数はプロジェクト単位** です。ブランチごとに
+変わるのはデプロイ先の URL とエイリアスだけで、`CROWD_API_KEY` や
+`THEIA_ALLOWED_ORIGIN` などの Secret は alpha 配置でも main 配置でも同じ
+プロジェクト全体に適用されます。つまり「alpha だけ別の認証情報を持つ」ような
+完全なブランチ分離はできません。CD の Secret 設定ステップもプロジェクトに
+対して実行されるため、alpha を配置するジョブでも値は共有されます。
+
+実際の Crowd 認証情報（`CROWD_API_KEY`）を有効にした状態で確認したい場合は、
+production branch（main）に配置して `https://theia-38k.pages.dev` で動作確認
+します。`workflow_dispatch` の `branch` 入力に `main` を指定すると main へ
+配置できます（タグ push の既定は `alpha` のままです）。
 
 事前準備（1 回だけ）:
 
@@ -74,13 +92,15 @@ npm ci
 npm run build
 
 # 非ローカル環境では THEIA_ALLOWED_ORIGIN を必ず設定する（未設定は origin チェック無し）
-npx wrangler pages secret put THEIA_ALLOWED_ORIGIN --project-name theia
+printf '%s' 'https://theia-38k.pages.dev' | npx wrangler pages secret put THEIA_ALLOWED_ORIGIN --project-name theia
 
 npx wrangler pages deploy dist --project-name theia --branch alpha
 ```
 
-`THEIA_ALLOWED_ORIGIN` には実際の UI origin を入れ、リポジトリや
-`wrangler.toml` に real な origin / secret を書かないでください。
+`THEIA_ALLOWED_ORIGIN` には実際の UI origin（本番 Pages の
+`https://theia-38k.pages.dev`）を入れ、リポジトリや `wrangler.toml` に
+real な origin / secret を書かないでください。CD でも同じ値が
+プロジェクトの Secret として設定されます。
 
 シークレットは Pages project 側に設定します（リポジトリには置きません）。
 
@@ -105,8 +125,15 @@ alpha で問題が見つかった場合は、前のタグのビルドを再デ�
 git checkout <前の theia-v* タグ>
 npm ci
 npm run build
-npx wrangler pages deploy dist --project-name theia
+# 通常は alpha プレビューを戻すので --branch alpha を明示する
+npx wrangler pages deploy dist --project-name theia --branch alpha
 ```
+
+本番（`https://theia-38k.pages.dev`）を戻す場合は `--branch main` を指定します
+（`wrangler pages deploy` の既定は production branch なので、`--branch` を
+省略すると main 向けになります）。ブランチに関係なく Secret はプロジェクト
+全体に適用されるため、ロールバック時に個別の認証情報を切り替えることは
+できません。
 
 必要なら Cloudflare Pages のダッシュボードから過去の deployment を選択して
 ロールバックしても構いません。ロールバック後も

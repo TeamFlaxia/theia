@@ -19,6 +19,7 @@ export async function readTextBounded(
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
+  let guardWon = false;
   try {
     for (;;) {
       const { done, value } = guard
@@ -34,9 +35,15 @@ export async function readTextBounded(
     }
   } catch (error) {
     // 期限 / abort による中断は呼び出し側へ伝える（fail-open にしない）。
-    if (guard) throw error;
+    if (guard) {
+      guardWon = true;
+      throw error;
+    }
     return { ok: false, status: 400, error: 'invalid_json' };
   } finally {
+    // Promise.race が guard 側で決着した場合、reader.read() が残ったままに
+    // ならないよう先に cancel してからロックを解放する。
+    if (guardWon) await reader.cancel().catch(() => undefined);
     try {
       reader.releaseLock();
     } catch {

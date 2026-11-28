@@ -83,6 +83,7 @@ jobs:
           printf '%s' 'https://crowd.flaxia.app' | npx wrangler pages secret put CROWD_ORCHESTRATOR_URL --project-name theia
           printf '%s' 'crowd' | npx wrangler pages secret put THEIA_INFERENCE_MODE --project-name theia
           printf '%s' 'crowd.flaxia.app' | npx wrangler pages secret put THEIA_CROWD_ALLOWED_HOSTS --project-name theia
+          printf '%s' 'https://theia-38k.pages.dev' | npx wrangler pages secret put THEIA_ALLOWED_ORIGIN --project-name theia
           echo "crowd_runtime_configured"
 
       - name: Deploy to Cloudflare Pages
