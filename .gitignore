@@ -8,3 +8,4 @@ dist
 !.env.example
 *.local
 .DS_Store
+theia-test.log

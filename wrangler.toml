@@ -8,7 +8,8 @@ pages_build_output_dir = "dist"
 # The API itself is a thin Pages Functions adapter over a portable handler.
 # Only /api/* is Cloudflare-specific; see server/node.ts for the non-CF host.
 [vars]
-THEIA_INFERENCE_MODE = "demo"
+# THEIA_INFERENCE_MODE is set as a Pages secret by the CD workflow; declaring
+# it here too would collide with the secret binding name.
 THEIA_MODEL = "theia-demo-2b"
 
 # THEIA_ALLOWED_ORIGIN MUST be set for any non-local deployment: it is the
