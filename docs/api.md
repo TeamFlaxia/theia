@@ -9,15 +9,39 @@ handler で、Cloudflare Pages Functions / Node / Vite dev から同じ関数を
 {
   "ok": true,
   "service": "theia",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "mode": "demo",
   "inference": "demo",
+  "degraded": false,
+  "model": "theia-demo-2b"
+}
+```
+
+Crowd を要求したが使えない場合（`handler.ts:169-183`）:
+
+```json
+{
+  "ok": true,
+  "service": "theia",
+  "version": "0.1.0-alpha.1",
+  "mode": "crowd",
+  "inference": "demo",
+  "degraded": true,
+  "reason": "crowd_not_configured",
   "model": "theia-demo-2b"
 }
 ```
 
 - `mode` — 設定上どちらを狙っているか（`demo` / `crowd`）。
 - `inference` — 実際に使われているアダプタ（fallback 時は `demo`）。
+- `degraded` — `mode` が `crowd` なのに `inference` が `demo` の場合に `true`。
+- `reason` — degradation の固定コード（例: `crowd_not_configured` /
+  `crowd_config_invalid` / 実行時の fallback 理由）。値がない場合は JSON から
+  省略されます。内部情報は含みません。
+
+この alpha は内部テスト用です。認証 / レート制限はなく、本番向けの
+observability もありません。`GET /api/health` は匿名で到達可能なので、
+非ローカル環境では `THEIA_ALLOWED_ORIGIN` を必ず設定してください。
 
 ## POST /api/chat
 

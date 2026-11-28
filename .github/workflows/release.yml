@@ -1,0 +1,109 @@
+name: Release Theia Alpha
+
+# Internal-test alpha only. This workflow packages dist/ as a tarball attached
+# to a GitHub prerelease. It never deploys to Cloudflare Pages: deployment is
+# manual and documented in docs/release.md.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "theia-v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Verify tag matches package.json version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="theia-v$version"
+          # On a tag push (or a dispatch from a theia-v* tag) the tag must
+          # match package.json exactly. A branch dispatch uses the version
+          # from package.json and creates the release at that commit.
+          if [ "$EVENT_NAME" = "push" ] || [[ "$REF_NAME" == theia-v* ]]; then
+            if [ "$REF_NAME" != "$tag" ]; then
+              echo "::error::Tag $REF_NAME does not match package.json version $version (expected $tag)"
+              exit 1
+            fi
+          fi
+          asset="theia-alpha-$version.tgz"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "asset=$asset"
+          } >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      # Theia does not vendor FriedFlaxia and has no sourceCommit manifest to
+      # pin, so mirror CI and use the moving `main` ref. The grep assertion
+      # below fails the release if the Rust CLI E2E is skipped.
+      # Checkout comes after lint to avoid Rust-side markdown formatting
+      # diffs breaking `biome check .` (same reason as ci.yml).
+      - name: Checkout friedflaxia for cross-repo E2E
+        uses: actions/checkout@v4
+        with:
+          repository: TeamFlaxia/friedflaxia
+          ref: main
+          path: friedflaxia
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test (cross-repo Rust CLI E2E must not be skipped)
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee /tmp/theia-test.log
+          grep -qE '✔ es-lora: toEsRound|ok [0-9]+ - es-lora: toEsRound の JSON がそのまま受理される$' /tmp/theia-test.log
+      - run: npm run build
+
+      - name: Pack dist/ into a tarball
+        env:
+          ASSET: ${{ steps.meta.outputs.asset }}
+        run: |
+          set -euo pipefail
+          test -d dist
+          tar -czf "$ASSET" -C dist .
+          test -s "$ASSET"
+
+      - name: Attach the tarball to a GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ASSET: ${{ steps.meta.outputs.asset }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          notes="$(printf '%s\n' \
+            "Theia alpha $VERSION — INTERNAL TEST ONLY, not a production release." \
+            "" \
+            "- 0.6B base dLLM: qwen3-0.6b-diffusion-bd3lm." \
+            "- Default engine is demo; Crowd and Delta Canvas/LoRA are opt-in." \
+            "- No trained-quality expert weights; LoRA adapters are internal-test artifacts." \
+            "- No auth, no rate limiting, no production observability, no block/KV cache." \
+            "- No cross-node end-to-end evidence yet." \
+            "" \
+            "Deploy manually with: npx wrangler pages deploy dist --project-name theia" \
+            "See docs/release.md for tag, release, and rollback procedures.")"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "$TAG (internal test)" \
+              --notes "$notes" \
+              --prerelease \
+              --target "$SHA"
+          fi

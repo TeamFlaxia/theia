@@ -1,0 +1,32 @@
+{
+  "base": "theia-dllm-06b",
+  "adapters": {
+    "code": {
+      "modelId": "code",
+      "repo": "RemydreScarlet/theia-lora-adapters",
+      "revision": "71950bc80ab762e4968dcc8f595b4a4639da36a2",
+      "file": "theia-code-f32.gguf",
+      "url": "https://huggingface.co/RemydreScarlet/theia-lora-adapters/resolve/71950bc80ab762e4968dcc8f595b4a4639da36a2/theia-code-f32.gguf",
+      "sha256": "a051b00f8fc70c2506eded1cd91df8a54a4fb0592befd28a394d6dd9bd20e755",
+      "maxBytes": 80767200
+    },
+    "math": {
+      "modelId": "math",
+      "repo": "RemydreScarlet/theia-lora-adapters",
+      "revision": "71950bc80ab762e4968dcc8f595b4a4639da36a2",
+      "file": "theia-math-f32.gguf",
+      "url": "https://huggingface.co/RemydreScarlet/theia-lora-adapters/resolve/71950bc80ab762e4968dcc8f595b4a4639da36a2/theia-math-f32.gguf",
+      "sha256": "e4b6e02df51dc06f9cd9179a0d7bad75ae9092ac840a73e921a4e3595aae4d3b",
+      "maxBytes": 80767200
+    },
+    "chat": {
+      "modelId": "chat",
+      "repo": "RemydreScarlet/theia-lora-adapters",
+      "revision": "71950bc80ab762e4968dcc8f595b4a4639da36a2",
+      "file": "theia-chat-f32.gguf",
+      "url": "https://huggingface.co/RemydreScarlet/theia-lora-adapters/resolve/71950bc80ab762e4968dcc8f595b4a4639da36a2/theia-chat-f32.gguf",
+      "sha256": "e58285ca4482343f8fa0f33a3e38667a158da74a2c69a394d945b15f114e9427",
+      "maxBytes": 80767200
+    }
+  }
+}

@@ -18,9 +18,13 @@
 ## 現状判定（2026-11-28 時点）
 
 **conditional**:
-- Theia 168 tests / flaxia-crowd SDK 101 / node 395 / worker 198 pass
+- Theia 206 tests pass（本レビュー時に実測）。flaxia-crowd はリリース準備を進行中。
 - コード上の配線は完備（denoise fan-out / reduce / withLora / capability / WS）
-- 未解決: 実 LoRA GGUF と pin、実ノード E2E、LoRA→GGUF コンバータ、中央バイパス
+- RQ3 解決: Rust Writer + `make_lora` CLI で実 `qwen3-dllm-lora` GGUF を生成し、
+  `model-dev/adapters.json` に実 pin を記録。`validate:adapters -- --verify-download`
+  で HF 実ファイルの SHA-256 / サイズ照合（G0 相当）が通る。
+- 未解決: **学習済み** adapter 重み（公開 pin は決定的シードで品質主張不可）、
+  実ノード E2E、中央バイパス。よって go ではない。
 
 ## 次の意思決定
 

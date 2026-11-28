@@ -1,3 +1,6 @@
+# Theia Alpha (0.1.0-alpha.1) — INTERNAL TEST ONLY, not a production release.
+# There is no auth, no rate limiting, and no production observability.
+# Deploy manually only: see docs/release.md. No secrets/domains are stored here.
 name = "theia"
 compatibility_date = "2026-11-01"
 pages_build_output_dir = "dist"
@@ -8,8 +11,12 @@ pages_build_output_dir = "dist"
 THEIA_INFERENCE_MODE = "demo"
 THEIA_MODEL = "theia-demo-2b"
 
-# Optional hardening / latency tuning (unset = defaults):
+# THEIA_ALLOWED_ORIGIN MUST be set for any non-local deployment: it is the
+# only origin check (unset = no check). Set it to the real UI origin at deploy
+# time; never commit real origins or hostnames to this file.
 # THEIA_ALLOWED_ORIGIN = "https://app.example.com"
+
+# Optional hardening / latency tuning (unset = defaults):
 # THEIA_CROWD_ALLOWED_HOSTS = "crowd.flaxia.app"
 # THEIA_CROWD_REPLICAS = "1"
 # THEIA_CROWD_POLL_MS = "25"

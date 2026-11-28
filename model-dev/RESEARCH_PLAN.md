@@ -8,17 +8,17 @@
 
 ## 1. 前提と現状
 
-| 層                            | 状態     | 根拠                                                            |
-| ----------------------------- | -------- | --------------------------------------------------------------- |
-| Theia host reducer            | 実装済み | `src/lib/adapters/crowd/ensemble-inference.ts`                  |
-| Crowd denoise executor        | 実装済み | `flaxia-crowd/packages/node/src/workloads/friedflaxia/theia.ts` |
-| LoRA ローダ (`withLora`)      | 実装済み | `.../friedflaxia/dllm.ts`                                       |
-| Expert capability routing     | 実装済み | `packages/worker/src/worker/Coordinator.ts`                     |
-| WS subscribe                  | 実装済み | `src/lib/adapters/crowd/subscribe.ts`                           |
-| **LoRA GGUF 成果物**          | **未**   | `THEIA_LORA_ADAPTERS` 既定空                                    |
-| **実 pin (URL/SHA/maxBytes)** | **未**   | `model-dev/artifact.json` はプレースホルダ                      |
-| **2 ノード以上での E2E**      | **未**   | 全テストがモック                                                |
-| **中央オーケストレータ回避**  | **未**   | submit / 配置は中央                                             |
+| 層                            | 状態     | 根拠                                                                                                      |
+| ----------------------------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| Theia host reducer            | 実装済み | `src/lib/adapters/crowd/ensemble-inference.ts`                                                            |
+| Crowd denoise executor        | 実装済み | `flaxia-crowd/packages/node/src/workloads/friedflaxia/theia.ts`                                           |
+| LoRA ローダ (`withLora`)      | 実装済み | `.../friedflaxia/dllm.ts`                                                                                 |
+| Expert capability routing     | 実装済み | `packages/worker/src/worker/Coordinator.ts`                                                               |
+| WS subscribe                  | 実装済み | `src/lib/adapters/crowd/subscribe.ts`                                                                     |
+| **LoRA GGUF 成果物**          | 実装済み | 内部テスト用シード 3 個（Rust Writer / `make_lora` CLI）。要学習                                          |
+| **実 pin (URL/SHA/maxBytes)** | 実装済み | `model-dev/adapters.json`（HF immutable revision、`validate:adapters -- --verify-download` で G0 実照合） |
+| **2 ノード以上での E2E**      | **未**   | 全テストがモック                                                                                          |
+| **中央オーケストレータ回避**  | **未**   | submit / 配置は中央                                                                                       |
 
 ---
 
@@ -120,9 +120,10 @@
 
 ## 5. 現在のブロッカー
 
-1. **実 LoRA GGUF が無い** — Phase A が着手可能になるのは、学習済み adapter が用意されてから。
-2. **LoRA→GGUF コンバータの所在未確認** — RQ3。FF の `withLora` は受け手側のみ実装済み。
-3. **実ノード E2E が無い** — Phase B は Phase A に依存。
+1. **学習済み LoRA が無い** — RQ3（GGUF 生成）は Rust Writer + `make_lora` CLI で解決済み。
+   公開 pin は決定的シードであり、品質評価には実学習 adapter への差し替えが必要。
+2. **実ノード E2E が無い** — Phase B は実学習 adapter と 2 ノード環境に依存。
+3. **中央バイパス未決定** — RQ6（案 A/B/C/D）。
 
 > このプランは「コードを書く」ためのものではない。
 > **モデル成果物と実機検証を生成するための調査計画**である。

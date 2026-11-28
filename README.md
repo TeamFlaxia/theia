@@ -7,14 +7,34 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 サービスです。Self-Repulsion の count penalty を含むマージ規則を実装し、参加
 ノードと denoise の進捗を UI で可視化します。
 
-> **現在の状態**: UI・ストリーミング・Crowd 接続アダプタ（generate / denoise /
-> WS subscribe）まで実装済み。**既定は demo engine** です。Crowd は
-> `THEIA_INFERENCE_MODE=crowd` で有効化でき、接続できない場合は demo に
-> フォールバックして `meta.notice` に理由を出します。
-> Delta Canvas の host reducer は `THEIA_ENSEMBLE=1` の opt-in です。
-> LoRA expert は既定で送らず base のみを使用します。`THEIA_ENSEMBLE_SEND_EXPERT=1`
-> で payload に `expert` を載せられますが、Crowd 側の T5（LoRA adapter pin と
-> `theia-expert-*` capability の配布）が必要です。
+## 現在の状態 — Theia Alpha（内部テスト限定）
+
+> **`0.1.0-alpha.1` は内部テスト用の alpha です。本番リリースではありません。**
+> 品質・安全性・性能の保証はせず、内部検証とアルゴリズム評価のみを目的とします。
+- **ベース dLLM**: 0.6B base `qwen3-0.6b-diffusion-bd3lm`（Qwen3-0.6B 由来、
+  `qwen3-dllm` / Q4_0、`model-dev/model.json` のピン）。
+- **既定は demo engine**: UI・ストリーミングを動かすデモ生成が既定で、
+  起動時に base の実推論は行いません。Crowd は
+  `THEIA_INFERENCE_MODE=crowd` の opt-in で、接続できない場合は demo に
+  フォールバックし、`meta.notice` と `/api/health` の `reason` に理由を出します。
+- **Delta Canvas / LoRA expert も opt-in**: host reducer は `THEIA_ENSEMBLE=1`、
+  expert の payload 送信は `THEIA_ENSEMBLE_SEND_EXPERT=1` で有効化します。
+  LoRA adapter は**内部テスト用の成果物**であり、Crowd 側の T5（adapter pin と
+  `theia-expert-*` capability の配布）が必要です。
+- **実 pin あり**: `code` / `math` / `chat` の GGUF を
+  `RemydreScarlet/theia-lora-adapters` の immutable revision で公開し、
+  [`model-dev/adapters.json`](model-dev/adapters.json) に SHA-256 / サイズを記録しました。
+  `npm run validate:adapters -- --verify-download` で実ファイル照合（G0 相当）が通ります。
+
+**明示的な制限（未完成 / 未検証）**
+- 公開済み LoRA adapter は **SplitMix64 の決定的シード**であり、学習済みではありません。
+  品質保証は一切ありません。実学習済み adapter への差し替えが必要です。
+- 認証もレート制限もありません。Public なデプロイはしないでください。
+- メトリクス / ログ / トレース / アラートといった本番向け observability はありません。
+- block / KV cache はなく、長いコンテキストや高スループットの実装はありません。
+- 複数 Crowd ノードをまたぐ end-to-end の動作証拠はまだありません。
+
+リリース / タグ / ロールバック手順は [docs/release.md](docs/release.md) を参照。
 
 ---
 
@@ -116,12 +136,16 @@ npx wrangler pages secret put CROWD_API_KEY --project-name theia
 {
   "ok": true,
   "service": "theia",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "mode": "demo",
   "inference": "demo",
+  "degraded": false,
   "model": "theia-demo-2b"
 }
 ```
+
+`degraded` は Crowd を要求したが demo に fallback した場合に `true` になり、
+そのときだけ `reason`（例: `crowd_not_configured`）が付きます。
 
 ### `POST /api/chat`
 
@@ -271,7 +295,9 @@ GRPO は `{ task, lr, x, groupSize, groups: [{ conversationId, samples }] }`
 
 モデル選定はライセンス安全性を優先し、QwenDLM-4B（Apache-2.0）を本命、
 Nemotron-Labs-Diffusion-3B を代替、Qwen3-0.6B-bd3lm をアルゴリズム検証用と
-しています。
+しています。本 alpha はこの 0.6B base（`qwen3-0.6b-diffusion-bd3lm`）を
+内部テストのピンとして使います。4B 系は将来の候補であり、本 alpha に
+学習済み重みは含まれません。
 
 ---
 

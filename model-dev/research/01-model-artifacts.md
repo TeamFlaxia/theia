@@ -63,9 +63,10 @@
 
 ## 成果物チェックリスト
 
-- [ ] base GGUF（Q4_0、≤1 GiB、SHA 付き）
-- [ ] 3 つの LoRA GGUF（`qwen3-dllm-lora`、expert id 一致）
-- [ ] LoRA→GGUF 変換手順（RQ3 の決定を含む）
-- [ ] `THEIA_LORA_ADAPTERS` の公式 example
-- [ ] `model-dev/artifact.json` 実 pin
-- [ ] `G0` の実ファイル照合ログ
+- [x] base GGUF（Q4_0、342 MB、SHA 付き、Crowd `model-manifest.json` に実 pin 済み）
+- [x] 3 つの LoRA GGUF（`qwen3-dllm-lora`、expert id 一致、**決定的シード／要学習**）
+- [x] LoRA→GGUF 変換手順（RQ3: FriedFlaxia Rust `Writer` + `make_lora` CLI）
+- [x] `THEIA_LORA_ADAPTERS` の公式 example（`model-dev/adapters.json`）
+- [x] `model-dev/adapters.json` 実 pin（HF immutable revision）
+- [x] `G0` の実ファイル照合（`npm run validate:adapters -- --verify-download`）
+- [ ] **学習済み** expert adapter（内部テスト用シードの差し替え）

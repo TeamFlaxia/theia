@@ -1,6 +1,6 @@
 {
   "name": "@flaxia/theia",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
   "description": "Theia — a chat service for Flaxia Crowd's distributed diffusion language models.",
@@ -13,6 +13,7 @@
     "preview": "vite preview --port 3100",
     "typecheck": "svelte-kit sync && tsc --noEmit",
     "validate:spec": "node --experimental-strip-types model-dev/scripts/check.mjs model-dev/model.json",
+    "validate:adapters": "node --experimental-strip-types model-dev/scripts/check-adapters.mjs",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "test": "node --test --experimental-strip-types --test-concurrency=1 \"tests/**/*.test.ts\" \"model-dev/tests/**/*.test.ts\"",
