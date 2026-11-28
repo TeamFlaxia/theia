@@ -36,6 +36,22 @@ export class CrowdUnavailableError extends Error {
 const MAX_RESPONSE_BYTES = 128_000;
 const encoder = new TextEncoder();
 
+/** エラー応答から code 文字列だけを安全に取り出す（最大 100 文字、失敗時は空文字）。 */
+async function safeErrorCode(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (text.length > 4096) return '';
+    const json = JSON.parse(text) as Record<string, unknown>;
+    const err = json?.error;
+    const code =
+      (err && typeof err === 'object' ? (err as Record<string, unknown>).code : undefined) ??
+      json?.code;
+    return typeof code === 'string' ? code.slice(0, 100) : '';
+  } catch {
+    return '';
+  }
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
@@ -191,22 +207,36 @@ export class CrowdInference implements InferencePort {
   ): Promise<{ taskId: string; subscribeToken?: string }> {
     const guard = abortOrDeadline(parent, Math.min(deadline, performance.now() + 30_000));
     try {
-      const response = await Promise.race([
-        this.doFetch(`${this.baseUrl}/crowd/tasks`, {
-          method: 'POST',
-          headers: this.headers(),
-          body: JSON.stringify({
-            workload: this.workload,
-            payload,
-            timeoutMs: this.timeoutMs,
-            priority: 3,
+      let response: Response;
+      try {
+        response = await Promise.race([
+          this.doFetch(`${this.baseUrl}/crowd/tasks`, {
+            method: 'POST',
+            headers: this.headers(),
+            body: JSON.stringify({
+              workload: this.workload,
+              payload,
+              timeoutMs: this.timeoutMs,
+              priority: 3,
+            }),
+            signal: parent,
+            redirect: 'error',
           }),
-          signal: parent,
-          redirect: 'error',
-        }),
-        guard.promise,
-      ]);
-      if (!response.ok) throw new CrowdUnavailableError();
+          guard.promise,
+        ]);
+      } catch (error) {
+        if (!(error instanceof CrowdUnavailableError)) {
+          console.error(
+            'crowd_submit_fetch_failed',
+            error instanceof Error ? error.name : 'unknown',
+          );
+        }
+        throw error;
+      }
+      if (!response.ok) {
+        console.error('crowd_submit_http', response.status, await safeErrorCode(response));
+        throw new CrowdUnavailableError();
+      }
       const submitted = (await this.readJson(response, parent, deadline)) as SubmitResponse;
       const taskId = [submitted.taskId, submitted.id].find(isSafeTaskId);
       if (!taskId) throw new CrowdUnavailableError();
@@ -281,6 +311,7 @@ export class CrowdInference implements InferencePort {
             attempt += 1;
             continue;
           }
+          console.error('crowd_poll_http', response.status);
           terminal = true;
           throw new CrowdUnavailableError();
         }
