@@ -1,0 +1,6 @@
+# Crowd ノードのバンドルはバージョン付きパスで配信するため不変。
+/crowd/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/crowd/v0.11.3-0/*.wasm
+  Content-Type: application/wasm

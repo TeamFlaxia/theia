@@ -88,9 +88,20 @@ const server = createServer(async (req, res) => {
     res.setHeader('content-type', file.type);
     res.setHeader('cache-control', file.cache);
     res.setHeader('x-content-type-options', 'nosniff');
+    // Crowd ノードは wasm をコンパイルし、同一オリジンの module worker と
+    // オーケストレーターへの WebSocket を使うため、その分だけ緩める。
     res.setHeader(
       'content-security-policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'",
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
+        "worker-src 'self' blob:",
+        "connect-src 'self' https: wss: blob: data:",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' https: blob: data:",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+      ].join('; '),
     );
     res.end(file.body);
   } catch (error) {
