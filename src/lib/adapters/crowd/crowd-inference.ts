@@ -42,8 +42,7 @@ const encoder = new TextEncoder();
  * headers / body などのオブジェクトは文字列化しない。
  */
 function safeErrorDetail(value: unknown, apiKey: string): string {
-  const raw =
-    value instanceof Error ? value.message : typeof value === 'string' ? value : '';
+  const raw = value instanceof Error ? value.message : typeof value === 'string' ? value : '';
   let text = raw;
   if (apiKey) text = text.split(apiKey).join('<redacted>');
   text = text.replace(/https?:\/\/[^\s"'<>)\]]+/gi, '<redacted>');
