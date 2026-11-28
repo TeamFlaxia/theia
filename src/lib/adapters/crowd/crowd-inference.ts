@@ -263,6 +263,7 @@ export class CrowdInference implements InferencePort {
       const submitted = (await this.readJson(response, parent, deadline)) as SubmitResponse;
       const taskId = [submitted.taskId, submitted.id].find(isSafeTaskId);
       if (!taskId) throw new CrowdUnavailableError();
+      console.error('crowd_submit_ok', taskId);
       const subscribeToken =
         typeof submitted.subscribeToken === 'string' &&
         /^[A-Za-z0-9_.-]{1,4096}$/.test(submitted.subscribeToken)
