@@ -10,6 +10,7 @@ import {
 import type { ChatRequest, StreamEvent, SwarmMeta, TheiaSpan } from '../../core/types.ts';
 import type { InferencePort } from '../../ports/inference.ts';
 import { isSafeTaskId, validateBaseUrl } from '../../server/security.ts';
+import { entriesFromRound, type TrainingLogPort } from '../../server/training-log.ts';
 import { withTimeout } from './poll.ts';
 
 export interface DraftCanvas {
@@ -33,6 +34,11 @@ export interface EnsembleInferenceOptions {
   config?: Partial<EnsembleConfig>;
   allowedHosts?: readonly string[];
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+  /**
+   * 任意のコミットログ sink。未指定なら何も記録しない（既定）。
+   * 学習は行わず、stream のイベントも変更しない。
+   */
+  trainingLog?: TrainingLogPort;
 }
 
 interface TaskRecord {
@@ -85,6 +91,7 @@ export class EnsembleInference implements InferencePort {
   private readonly timeoutMs: number;
   private readonly config: Partial<EnsembleConfig>;
   private readonly doFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  private readonly trainingLog?: TrainingLogPort;
 
   constructor(options: EnsembleInferenceOptions) {
     this.baseUrl = validateBaseUrl(options.baseUrl, options.allowedHosts);
@@ -102,6 +109,7 @@ export class EnsembleInference implements InferencePort {
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
     this.config = options.config ?? {};
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    this.trainingLog = options.trainingLog;
   }
 
   private headers(): Headers {
@@ -227,6 +235,7 @@ export class EnsembleInference implements InferencePort {
 
     for (let round = 1; round <= this.maxRounds; round += 1) {
       if (signal.aborted || isStopped(state, this.config)) break;
+      const roundStartedAt = performance.now();
       const snap = snapshot(state.canvas);
       const settled = await Promise.allSettled(
         this.experts.map((expert) =>
@@ -281,6 +290,24 @@ export class EnsembleInference implements InferencePort {
         throw new Error('crowd_unavailable');
       }
       state = result.state;
+      // 観測だけ行う。ログ書き込みの失敗も推論結果に影響させない。
+      if (this.trainingLog && result.commits.length > 0) {
+        try {
+          for (const entry of entriesFromRound({
+            commits: result.commits,
+            stats: result.stats,
+            canvas: snap,
+            deltas: batches.flat(),
+            latencyMs: performance.now() - roundStartedAt,
+            timestamp: Date.now(),
+            conversationId: request.conversationId,
+          })) {
+            this.trainingLog.append(entry);
+          }
+        } catch {
+          // Training log は best-effort。stream は変更せず続ける。
+        }
+      }
       yield {
         type: 'meta',
         meta: this.meta(

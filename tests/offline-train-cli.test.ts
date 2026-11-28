@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { describe, it } from 'node:test';
+
+const script = new URL('../scripts/offline-train.mjs', import.meta.url).pathname;
+
+const entries = [
+  {
+    round: 1,
+    canvasVersion: 0,
+    expert: 'code',
+    confidence: 0.8,
+    tokenProbs: [0.8, 0.9],
+    ops: [{ kind: 'replace', span: [2, 6], text: 'Crowd', tokenProbs: [0.8, 0.9] }],
+    committedText: 'Crowd',
+    margin: 0.4,
+    support: 2,
+    received: 3,
+    agreement: 0.75,
+    latencyMs: 12,
+    timestamp: 1_700_000_000_000,
+    conversationId: 'conv_1',
+  },
+];
+
+function run(args: string[], command = ''): unknown {
+  return JSON.parse(
+    execFileSync(process.execPath, ['--experimental-strip-types', script, ...args], {
+      input: JSON.stringify(entries),
+      encoding: 'utf8',
+      env: { ...process.env, THEIA_OFFLINE_TRAIN_CMD: command },
+    }),
+  );
+}
+
+describe('offline-train CLI', () => {
+  it('prints ES JSON to stdout by default', () => {
+    const output = run(['--task', 'es', '--alpha', '0.25']) as {
+      task: string;
+      alpha: number;
+      samples: Array<{ reward: number; committedText: string }>;
+    };
+    assert.equal(output.task, 'es');
+    assert.equal(output.alpha, 0.25);
+    assert.equal(output.samples[0].committedText, 'Crowd');
+    assert.equal(output.samples[0].reward, 0.8);
+  });
+
+  it('prints SFT and GRPO JSON with lr and cache activity x', () => {
+    const sft = run(['--task', 'sft', '--lr', '0.0001', '--x', '0.42']) as {
+      task: string;
+      lr: number;
+      x: number;
+    };
+    assert.equal(sft.task, 'sft');
+    assert.equal(sft.lr, 0.0001);
+    assert.equal(sft.x, 0.42);
+
+    const grpo = run(['--task', 'grpo', '--lr', '0.0002', '--x', '0.7']) as {
+      task: string;
+      groups: unknown[];
+    };
+    assert.equal(grpo.task, 'grpo');
+    assert.equal(grpo.groups.length, 1);
+  });
+
+  it('pipes the JSON to THEIA_OFFLINE_TRAIN_CMD when configured', () => {
+    const piped = run(['--task', 'es'], 'cat');
+    const direct = run(['--task', 'es']);
+    assert.deepEqual(piped, direct);
+  });
+});

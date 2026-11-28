@@ -96,6 +96,8 @@ npm run serve:node   # http://localhost:3100 （dist + /api を同一プロセ�
 | `THEIA_ENSEMBLE_SEND_EXPERT` | —                 | `1` で payload に `expert` を送信（T5 以降）         |
 | `THEIA_ENSEMBLE_MAX_ROUNDS`  | `8`               | denoise ラウンド上限                                 |
 | `THEIA_CROWD_SUBSCRIBE`      | —                 | `1` で WS subscribe によるトークン受信を有効化       |
+| `THEIA_TRAINING_LOG`         | —                 | `1` でコミットログを収集（既定は無効）               |
+| `THEIA_OFFLINE_TRAIN_CMD`    | —                 | オフライン CLI が JSON を渡す先（未設定なら stdout） |
 
 `.env.example` を参照。Cloudflare では secret を使う:
 
@@ -205,6 +207,58 @@ expert を名乗る delta は捨てます）。既定は未設定（false）で�
 `THEIA_ENSEMBLE_EXPERTS` の ID は `@flaxia/sdk` と同じ形式（半角小文字英数字と
 ハイフン、最大 51 文字）で、不正な値は `crowd_config_invalid` として demo へ
 退避します。
+
+---
+
+## コミットログとオフタイム学習
+
+`THEIA_TRAINING_LOG=1` のときだけ、Delta Canvas の各 round で `CommitRecord`
+と `RoundStats` から平坦な `CommitLogEntry` を作り、`TrainingLogPort.append()`
+へ渡します（既定は no-op）。ログ sink は `src/lib/server/training-log.ts` の
+`createInMemoryTrainingLog()` が既定で、本番は KV / D1 などの外部 store を
+`TrainingLogPort` として注入できます。
+
+**推論中は学習しません**。ES / SFT / GRPO の JSON 化は純粋関数で、
+別スケジュールの CLI（`scripts/offline-train.mjs`）だけが呼びます。
+
+```bash
+# ログをファイルへ書き出した後、オフラインで JSON を生成（既定は stdout）
+npm run offline:train -- --task es --alpha 0.01 --input ./commits.json
+npm run offline:train -- --task sft --lr 0.0001 --x 0.42 --input ./commits.json
+npm run offline:train -- --task grpo --lr 0.0002 --x 0.7 --input ./commits.json
+
+# THEIA_OFFLINE_TRAIN_CMD を設定すると、そのコマンドの stdin へ JSON を渡す
+THEIA_OFFLINE_TRAIN_CMD='/opt/trainer/bin/train --expert code' npm run offline:train -- --task sft
+```
+
+`--input` を省略すると stdin から JSON 配列を読みます。出力例:
+
+```json
+{
+  "task": "es",
+  "alpha": 0.01,
+  "samples": [
+    {
+      "expert": "code",
+      "committedText": "Crowd",
+      "confidence": 0.9,
+      "margin": 0.4,
+      "support": 2,
+      "reward": 0.8
+    }
+  ]
+}
+```
+
+SFT は `{ task, lr, x, samples: [{ text, weight, tokenProbs, ops }] }`、
+GRPO は `{ task, lr, x, groupSize, groups: [{ conversationId, samples }] }`
+（`samples` は `reward` とグループ内平均からの `advantage`）です。
+
+> **報酬は推測（heuristic）です**: `reward = margin * support` という host の
+> commit 決定の代用値であり、真の報酬ではありません。オフライン評価
+> （canary の commit 生存率など）で必ず校正してください。
+> prompt 全文はログに保存せず、`conversationId` は任意です。保持期間と
+> opt-in 方針を運用で定めてください。
 
 ---
 

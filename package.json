@@ -18,7 +18,8 @@
     "test": "node --test --experimental-strip-types --test-concurrency=1 \"tests/**/*.test.ts\" \"model-dev/tests/**/*.test.ts\"",
     "dev:api": "wrangler pages dev dist --port 8788",
     "deploy": "npm run build && wrangler pages deploy dist --project-name theia",
-    "serve:node": "node --experimental-strip-types server/node.ts"
+    "serve:node": "node --experimental-strip-types server/node.ts",
+    "offline:train": "node --experimental-strip-types scripts/offline-train.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.2",

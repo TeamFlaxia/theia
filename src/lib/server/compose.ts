@@ -4,6 +4,7 @@ import { DemoInference } from '../adapters/local/demo-inference.ts';
 import { FallbackInference } from '../adapters/local/fallback-inference.ts';
 import type { InferencePort } from '../ports/inference.ts';
 import { validateModelId } from './security.ts';
+import { createInMemoryTrainingLog, type TrainingLogPort } from './training-log.ts';
 
 export interface TheiaEnv {
   THEIA_INFERENCE_MODE?: string;
@@ -24,6 +25,10 @@ export interface TheiaEnv {
   THEIA_ENSEMBLE_SEND_EXPERT?: string;
   THEIA_ENSEMBLE_MAX_ROUNDS?: string;
   THEIA_CROWD_SUBSCRIBE?: string;
+  /** 1 のときだけコミットログを集める（既定は無効）。 */
+  THEIA_TRAINING_LOG?: string;
+  /** CLI が JSON を渡す先のオフタイム学習コマンド（未設定なら stdout のみ）。 */
+  THEIA_OFFLINE_TRAIN_CMD?: string;
 }
 
 export interface TheiaDeps {
@@ -35,6 +40,8 @@ export interface TheiaDeps {
   degradedReason?: string;
   /** 実行時に fallback した理由（最新のリクエストが更新する）。 */
   runtimeReason?: string;
+  /** THEIA_TRAINING_LOG=1 のときだけ設定される best-effort なログ sink。 */
+  trainingLog?: TrainingLogPort;
 }
 
 export const THEIA_VERSION = '0.1.0';
@@ -43,6 +50,12 @@ export const DEFAULT_MODEL = 'theia-demo-2b';
 /** @flaxia/sdk の isTheiaExpertId と同じ形式（小文字英数字とハイフン、最大 51 文字）。 */
 const EXPERT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_EXPERT_ID_CHARS = 51;
+
+/**
+ * 同一プロセスのリクエストをまたいでエントリを溜める既定の sink。
+ * Worker 再起動で消えるため、永続化が必要なら外部 store を注入する。
+ */
+const sharedTrainingLog = createInMemoryTrainingLog();
 
 function parseExperts(value: string | undefined): string[] | undefined {
   if (value === undefined || value.trim() === '') return undefined;
@@ -85,10 +98,13 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
     (env.THEIA_INFERENCE_MODE ?? 'demo').trim().toLowerCase() === 'crowd' ? 'crowd' : 'demo';
   const crowdUrl = env.CROWD_ORCHESTRATOR_URL?.trim();
   const crowdKey = env.CROWD_API_KEY?.trim();
+  const trainingLog =
+    (env.THEIA_TRAINING_LOG ?? '').trim().toLowerCase() === '1' ? sharedTrainingLog : undefined;
   const base: TheiaDeps = {
     inference: demo,
     requestedMode,
     version: THEIA_VERSION,
+    ...(trainingLog ? { trainingLog } : {}),
     allowedOrigin:
       env.THEIA_ALLOWED_ORIGIN === undefined
         ? undefined
@@ -131,6 +147,7 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
           experts,
           sendExpert: (env.THEIA_ENSEMBLE_SEND_EXPERT ?? '').trim().toLowerCase() === '1',
           maxRounds: parseBounded(env.THEIA_ENSEMBLE_MAX_ROUNDS, 1, 128),
+          trainingLog,
         })
       : new CrowdInference({
           ...shared,

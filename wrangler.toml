@@ -25,6 +25,11 @@ THEIA_MODEL = "theia-demo-2b"
 # adapter-loaded nodes reject expert-less payloads.
 # THEIA_ENSEMBLE_SEND_EXPERT = "1"
 # THEIA_CROWD_SUBSCRIBE = "1"
+# Commit log is off by default. In-process only: swap TrainingLogPort for a
+# durable store before relying on it across Worker restarts.
+# THEIA_TRAINING_LOG = "1"
+# The offline trainer runs outside the Worker (CI/cron), not during inference.
+# THEIA_OFFLINE_TRAIN_CMD (if used) belongs to that job's environment.
 
 # Secrets (set with `wrangler pages secret put <NAME> --project-name theia`):
 #   CROWD_API_KEY
