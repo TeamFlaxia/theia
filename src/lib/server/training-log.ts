@@ -209,6 +209,52 @@ export function rewardOf(entry: CommitLogEntry): number {
   return Number.isFinite(reward) ? rounded(reward) : 0;
 }
 
+/**
+ * `friedflaxia-train`（Rust CLI）の JSON スキーマは Theia の既存射影と異なる。
+ * `friedflaxia/crates/friedflaxia-train/src/main.rs` を読み取って確認した差分:
+ *
+ * - es-lora: `{"alpha": f32, "samples": [{"seed": u64, "reward": f32}]}`
+ * - sft/grpo: `{"lr": f32, "examples": [{"x": [...], "logits": [...],
+ *   "target" | "sampled" + "advantage"}]}`（`lr` は正の有限値必須）
+ *
+ * Rust 側は未知フィールドを無視するので、既存フィールドは壊さず `rustCli: true` の
+ * ときだけ必要なフィールドを足す。オプトインにしているのは、seed を常に足すと
+ * 既存の `toEsRound()` スナップショット契約が壊れるため（後方互換）。
+ */
+export interface RustCliOptions {
+  rustCli?: boolean;
+}
+
+/** u64 に収まる安定 seed。ES は seed と reward の組だけで更新方向が決まる。 */
+function seedOf(entry: CommitLogEntry): number {
+  const key = `${entry.round}:${entry.timestamp}:${entry.expert}:${entry.committedText}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Rust CLI は frozen base のキャッシュ済み隠れ活性 `x` と logits を要求する。
+ * Theia のコミットログが持つのは tokenProbs だけなので、オフライン学習では
+ * これを proxy として渡す（target / sampled は確率最大のインデックス）。
+ * 実運用で勾配を正しくするなら本物の隠れ活性を注入する差し替えが必要。
+ */
+function rustProxyVector(probs: readonly number[]): number[] {
+  const values = readProbs(probs);
+  return values.length > 0 ? values : [0];
+}
+
+function rustTarget(logits: readonly number[]): number {
+  let best = 0;
+  for (let index = 1; index < logits.length; index += 1) {
+    if (logits[index] > logits[best]) best = index;
+  }
+  return best;
+}
+
 export interface EsSample {
   expert: string;
   committedText: string;
@@ -216,6 +262,8 @@ export interface EsSample {
   margin: number;
   support: number;
   reward: number;
+  /** `rustCli: true` のときだけ付く。Rust 側の ES はこれを必須とする。 */
+  seed?: number;
 }
 
 export interface EsRound {
@@ -223,17 +271,24 @@ export interface EsRound {
   samples: EsSample[];
 }
 
-export function toEsRound(entries: readonly CommitLogEntry[], alpha: number): EsRound {
+export function toEsRound(
+  entries: readonly CommitLogEntry[],
+  alpha: number,
+  options: RustCliOptions = {},
+): EsRound {
   return {
     alpha: finite(alpha),
-    samples: entries.map((entry) => ({
-      expert: entry.expert,
-      committedText: entry.committedText,
-      confidence: finite(entry.confidence),
-      margin: finite(entry.margin),
-      support: finite(entry.support),
-      reward: rewardOf(entry),
-    })),
+    samples: entries.map((entry) => {
+      const sample: EsSample = {
+        expert: entry.expert,
+        committedText: entry.committedText,
+        confidence: finite(entry.confidence),
+        margin: finite(entry.margin),
+        support: finite(entry.support),
+        reward: rewardOf(entry),
+      };
+      return options.rustCli ? { ...sample, seed: seedOf(entry) } : sample;
+    }),
   };
 }
 
@@ -246,29 +301,64 @@ export interface SftSample {
   conversationId?: string;
 }
 
+/** friedflaxia-train の `sft` / `grpo` が読む 1 例（未知フィールドは Rust が無視）。 */
+export interface RustSftExample {
+  x: number[];
+  logits: number[];
+  target: number;
+}
+
+/** Rust の `grpo` は `target` を読まず、`sampled` と `advantage` を要求する。 */
+export interface RustGrpoExample {
+  x: number[];
+  logits: number[];
+  sampled: number;
+  advantage: number;
+}
+
 export interface SftRound {
   task: 'sft';
   lr: number;
   /** 呼び出し側が渡すキャッシュ活性。 */
   x: number;
   samples: SftSample[];
+  /** `rustCli: true` のときだけ付く。Rust 側の `sft` は `examples` を必須とする。 */
+  examples?: RustSftExample[];
 }
 
-export function toSftRound(entries: readonly CommitLogEntry[], lr: number, x: number): SftRound {
+export function toSftRound(
+  entries: readonly CommitLogEntry[],
+  lr: number,
+  x: number,
+  options: RustCliOptions = {},
+): SftRound {
+  const samples = entries
+    .filter((entry) => entry.committedText.length > 0)
+    .map((entry) => ({
+      expert: entry.expert,
+      text: entry.committedText,
+      weight: rounded(finite(entry.confidence) * finite(entry.margin) * finite(entry.support)),
+      tokenProbs: readProbs(entry.tokenProbs),
+      ops: cloneEntry(entry).ops,
+      ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
+    }));
   return {
     task: 'sft',
     lr: finite(lr),
     x: finite(x),
-    samples: entries
-      .filter((entry) => entry.committedText.length > 0)
-      .map((entry) => ({
-        expert: entry.expert,
-        text: entry.committedText,
-        weight: rounded(finite(entry.confidence) * finite(entry.margin) * finite(entry.support)),
-        tokenProbs: readProbs(entry.tokenProbs),
-        ops: cloneEntry(entry).ops,
-        ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
-      })),
+    samples,
+    ...(options.rustCli
+      ? {
+          examples: samples.map((sample) => {
+            const vector = rustProxyVector(sample.tokenProbs);
+            return {
+              x: [...vector],
+              logits: vector,
+              target: rustTarget(vector),
+            };
+          }),
+        }
+      : {}),
   };
 }
 
@@ -287,6 +377,8 @@ export interface GrpoRound {
   x: number;
   groupSize: number;
   groups: Array<{ conversationId: string; samples: GrpoSample[] }>;
+  /** `rustCli: true` のときだけ付く。Rust 側の `grpo` は `examples` を必須とする。 */
+  examples?: RustGrpoExample[];
 }
 
 /**
@@ -298,6 +390,7 @@ export function toGrpoRound(
   lr: number,
   x: number,
   groupSize = 4,
+  options: RustCliOptions = {},
 ): GrpoRound {
   const max = Number.isFinite(groupSize) ? Math.max(1, Math.floor(groupSize)) : 4;
   const groups = new Map<string, CommitLogEntry[]>();
@@ -310,6 +403,7 @@ export function toGrpoRound(
       groups.set(key, [entry]);
     }
   }
+  const examples: RustGrpoExample[] = [];
   return {
     task: 'grpo',
     lr: finite(lr),
@@ -320,13 +414,26 @@ export function toGrpoRound(
       const mean = rewards.reduce((sum, reward) => sum + reward, 0) / rewards.length;
       return {
         conversationId,
-        samples: bucket.map((entry, index) => ({
-          expert: entry.expert,
-          text: entry.committedText,
-          reward: rewards[index],
-          advantage: rounded(rewards[index] - mean),
-        })),
+        samples: bucket.map((entry, index) => {
+          const advantage = rounded(rewards[index] - mean);
+          if (options.rustCli) {
+            const vector = rustProxyVector(entry.tokenProbs);
+            examples.push({
+              x: [...vector],
+              logits: vector,
+              sampled: rustTarget(vector),
+              advantage,
+            });
+          }
+          return {
+            expert: entry.expert,
+            text: entry.committedText,
+            reward: rewards[index],
+            advantage,
+          };
+        }),
       };
     }),
+    ...(options.rustCli ? { examples } : {}),
   };
 }
