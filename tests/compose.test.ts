@@ -43,10 +43,11 @@ describe('compose configuration', () => {
     assert.equal(deps.degradedReason, undefined);
   });
 
-  it('uses one default model for demo and crowd', () => {
+  it('keeps demo and Crowd default models separate', () => {
     const demo = createDeps({ THEIA_MODEL: 'bad model!' });
     const crowd = createDeps({ ...baseEnv, THEIA_MODEL: 'bad model!' });
-    assert.equal(demo.inference.model, crowd.inference.model);
+    assert.equal(demo.inference.model, 'theia-demo-2b');
+    assert.equal(crowd.inference.model, 'qwen-dlm-4b');
   });
 
   it('reports a stable reason when the URL is invalid', () => {
@@ -63,7 +64,7 @@ describe('compose configuration', () => {
     });
     assert.equal(deps.requestedMode, 'crowd');
     assert.equal(deps.degradedReason, undefined);
-    assert.equal(deps.inference.model, 'theia-demo-2b');
+    assert.equal(deps.inference.model, 'qwen-dlm-4b');
   });
 
   it('rejects out-of-range numeric settings instead of silently clamping', () => {

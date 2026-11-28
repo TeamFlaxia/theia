@@ -143,7 +143,16 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
       3_600_000,
     );
     const experts = parseExperts(env.THEIA_ENSEMBLE_EXPERTS);
-    const shared = { baseUrl: crowdUrl, apiKey: crowdKey, model, workload, allowedHosts: hosts };
+    // THEIA_MODEL は demo/UI 表示用。Crowd へは明示設定時だけ渡し、
+    // 未設定なら CrowdInference 既定の qwen-dlm-4b を使う。
+    const crowdModel = validateModelId(configuredModel) ? configuredModel! : undefined;
+    const shared = {
+      baseUrl: crowdUrl,
+      apiKey: crowdKey,
+      model: crowdModel,
+      workload,
+      allowedHosts: hosts,
+    };
     const ensemble = (env.THEIA_ENSEMBLE ?? '').trim().toLowerCase() === '1';
     const crowd = ensemble
       ? new EnsembleInference({
