@@ -45,6 +45,14 @@ function finite(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+/** Rust CLI が要求する alpha / lr は正の有限値だけ。 */
+function positiveRate(value: number, label: 'alpha' | 'lr'): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${label}_must_be_positive`);
+  }
+  return value;
+}
+
 function rounded(value: number): number {
   return Number(finite(value).toFixed(6));
 }
@@ -277,7 +285,7 @@ export function toEsRound(
   options: RustCliOptions = {},
 ): EsRound {
   return {
-    alpha: finite(alpha),
+    alpha: positiveRate(alpha, 'alpha'),
     samples: entries.map((entry) => {
       const sample: EsSample = {
         expert: entry.expert,
@@ -344,7 +352,7 @@ export function toSftRound(
     }));
   return {
     task: 'sft',
-    lr: finite(lr),
+    lr: positiveRate(lr, 'lr'),
     x: finite(x),
     samples,
     ...(options.rustCli
@@ -406,7 +414,7 @@ export function toGrpoRound(
   const examples: RustGrpoExample[] = [];
   return {
     task: 'grpo',
-    lr: finite(lr),
+    lr: positiveRate(lr, 'lr'),
     x: finite(x),
     groupSize: max,
     groups: [...groups].map(([conversationId, bucket]) => {

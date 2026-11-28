@@ -1,37 +1,14 @@
 import { createId } from '../core/ids.ts';
 import type { ChatMessage, SwarmMeta } from '../core/types.ts';
 import { streamChat } from './client.ts';
+import { type Conversation, type Persisted, parsePersisted, STORAGE_KEY } from './persistence.ts';
 
-export interface Conversation {
-  id: string;
-  title: string;
-  messages: ChatMessage[];
-  createdAt: number;
-  updatedAt: number;
-}
+export type { Conversation } from './persistence.ts';
 
-interface Persisted {
-  conversations: Conversation[];
-  activeId: string | null;
-}
-
-const STORAGE_KEY = 'theia.conversations.v1';
 const NEW_CHAT_TITLE = 'New chat';
 // Avoid depending on $app/environment: the store only needs to know whether a
 // persistent browser store exists.
 const hasStorage = typeof window !== 'undefined' && typeof localStorage !== 'undefined';
-
-function isConversation(value: unknown): value is Conversation {
-  if (!value || typeof value !== 'object') return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.id === 'string' &&
-    typeof record.title === 'string' &&
-    Array.isArray(record.messages) &&
-    typeof record.createdAt === 'number' &&
-    typeof record.updatedAt === 'number'
-  );
-}
 
 class ChatStore {
   conversations = $state<Conversation[]>([]);
@@ -61,21 +38,9 @@ class ChatStore {
 
   load(): void {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Persisted;
-        if (Array.isArray(parsed.conversations)) {
-          this.conversations = parsed.conversations.filter(isConversation);
-        }
-        if (
-          typeof parsed.activeId === 'string' &&
-          this.conversations.some((c) => c.id === parsed.activeId)
-        ) {
-          this.activeId = parsed.activeId;
-        } else if (this.conversations.length > 0) {
-          this.activeId = this.conversations[0].id;
-        }
-      }
+      const parsed = parsePersisted(localStorage.getItem(STORAGE_KEY));
+      this.conversations = parsed.conversations;
+      this.activeId = parsed.activeId;
     } catch {
       // Corrupt storage should never block the app.
     }

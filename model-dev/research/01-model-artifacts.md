@@ -48,7 +48,8 @@
 
 1. 不変 URL（revison 固定の `/resolve/<40hex>/`）に base + 3 adapter を配置
 2. `sha256sum` と `stat -c %s` を記録
-3. `model-dev/artifact.json` のプレースホルダを実値へ置換
+3. `model-dev/artifact.json` は実値へ置換済み（`fd3fb197…` / SHA `0f13278b…` /
+   342,059,424 bytes）。`npm run validate:base` が実ファイル照合を行う。
 4. Node 設定例を作成:
 
    ```json

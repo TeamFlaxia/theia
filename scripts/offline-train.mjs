@@ -27,9 +27,11 @@ function fail(message) {
   process.exit(1);
 }
 
-function readNumber(raw, label) {
+function readNumber(raw, label, positive = false) {
   const value = Number(raw);
   if (!Number.isFinite(value)) fail(`invalid_${label}`);
+  // Rust CLI の alpha / lr は正の有限値必須。0 や負値はここで落とす。
+  if (positive && value <= 0) fail(`${label}_must_be_positive`);
   return value;
 }
 
@@ -66,10 +68,10 @@ function parseArgs(argv) {
         options.input = value;
         break;
       case '--alpha':
-        options.alpha = readNumber(value, 'alpha');
+        options.alpha = readNumber(value, 'alpha', true);
         break;
       case '--lr':
-        options.lr = readNumber(value, 'lr');
+        options.lr = readNumber(value, 'lr', true);
         break;
       case '--x':
         options.x = readNumber(value, 'x');

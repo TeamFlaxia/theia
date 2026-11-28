@@ -182,6 +182,17 @@ describe('offline training JSON', () => {
     assert.equal(json.samples[0].weight, 0.64);
   });
 
+  it('rejects non-positive alpha and lr (the Rust CLI requires positive rates)', () => {
+    for (const bad of [0, -0.01, Number.NaN, Number.POSITIVE_INFINITY, '0.1' as never]) {
+      assert.throws(() => toEsRound([entry()], bad as number), /alpha_must_be_positive/);
+      assert.throws(() => toSftRound([entry()], bad as number, 0), /lr_must_be_positive/);
+      assert.throws(() => toGrpoRound([entry()], bad as number, 0), /lr_must_be_positive/);
+    }
+    assert.equal(toEsRound([entry()], 0.01).alpha, 0.01);
+    assert.equal(toSftRound([entry()], 0.001, 0).lr, 0.001);
+    assert.equal(toGrpoRound([entry()], 0.001, 0).lr, 0.001);
+  });
+
   it('toGrpoRound groups samples by conversation and z-scores rewards inside a group', () => {
     const json = toGrpoRound(
       [

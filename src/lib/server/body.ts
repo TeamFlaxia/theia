@@ -4,15 +4,26 @@
  */
 
 type ReadResult = { ok: true; value: unknown } | { ok: false; status: number; error: string };
+type TextResult = { ok: true; text: string } | { ok: false; status: number; error: string };
 
-export async function readJsonBounded(request: Request, maxBytes: number): Promise<ReadResult> {
-  if (!request.body) return { ok: false, status: 400, error: 'invalid_json' };
-  const reader = request.body.getReader();
+/**
+ * ストリームを実バイト数付きで読む。`guard` を渡すと各 read と競争し、
+ * abort / deadline で中断できる（その場合は guard のエラーをそのまま投げる）。
+ */
+export async function readTextBounded(
+  body: ReadableStream<Uint8Array> | null | undefined,
+  maxBytes: number,
+  guard?: Promise<never>,
+): Promise<TextResult> {
+  if (!body) return { ok: false, status: 400, error: 'invalid_json' };
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = guard
+        ? await Promise.race([reader.read(), guard])
+        : await reader.read();
       if (done) break;
       size += value.byteLength;
       if (size > maxBytes) {
@@ -21,7 +32,9 @@ export async function readJsonBounded(request: Request, maxBytes: number): Promi
       }
       chunks.push(value);
     }
-  } catch {
+  } catch (error) {
+    // 期限 / abort による中断は呼び出し側へ伝える（fail-open にしない）。
+    if (guard) throw error;
     return { ok: false, status: 400, error: 'invalid_json' };
   } finally {
     try {
@@ -37,8 +50,14 @@ export async function readJsonBounded(request: Request, maxBytes: number): Promi
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return { ok: true, text: new TextDecoder().decode(bytes) };
+}
+
+export async function readJsonBounded(request: Request, maxBytes: number): Promise<ReadResult> {
+  const read = await readTextBounded(request.body, maxBytes);
+  if (!read.ok) return read;
   try {
-    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+    return { ok: true, value: JSON.parse(read.text) };
   } catch {
     return { ok: false, status: 400, error: 'invalid_json' };
   }

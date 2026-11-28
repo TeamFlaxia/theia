@@ -277,6 +277,81 @@ describe('EnsembleInference', () => {
   });
 });
 
+describe('EnsembleInference response limits', () => {
+  const huge = 'x'.repeat(512_001);
+
+  function oversizedBody(onPull: () => void): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        onPull();
+        controller.enqueue(new TextEncoder().encode(huge));
+      },
+    });
+  }
+
+  /** 上限 Enforcement が壊れた場合にテスト全体がハングしないための番人。 */
+  async function bounded(adapter: EnsembleInference): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const guard = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('response_was_read_unbounded')), 500);
+    });
+    try {
+      await Promise.race([collect(adapter), guard]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  it('rejects an oversized submit response without draining it', async () => {
+    let reads = 0;
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) {
+        return new Response(
+          oversizedBody(() => {
+            reads += 1;
+          }),
+          { status: 200 },
+        );
+      }
+      return json({ status: 'done', result: { deltas: [] } });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      maxRounds: 1,
+      experts: ['base'],
+    });
+    // submit が全失敗するため stream は crowd_unavailable にするが、
+    // ボディは最初のチャンクで読み取りを打ち切る（無限に pull しない）。
+    await assert.rejects(() => bounded(adapter), /crowd_unavailable/);
+    assert.ok(reads <= 2, 'must stop reading once the byte limit is exceeded');
+  });
+
+  it('does not buffer an oversized poll response', async () => {
+    let reads = 0;
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_huge' });
+      reads += 1;
+      return new Response(
+        oversizedBody(() => {}),
+        { status: 200 },
+      );
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      maxRounds: 1,
+      experts: ['base'],
+    });
+    await assert.rejects(() => bounded(adapter), /crowd_unavailable/);
+    assert.ok(reads <= 2, 'must not drain the whole poll body');
+  });
+});
+
 describe('EnsembleInference budgets', () => {
   it('stops after the default 3 rounds when maxRounds is omitted', async () => {
     const fake = neverCommitFetch();

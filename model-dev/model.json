@@ -1,8 +1,8 @@
 {
   "id": "theia-dllm-06b",
   "source": {
-    "repo": "Qwen/Qwen3-0.6B",
-    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "repo": "RemydreScarlet/qwen3-0.6b-diffusion-bd3lm-GGUF",
+    "revision": "fd3fb1978befe31cff16ab6cfcd4d5184cca0e9b"
   },
   "conversion": {
     "architecture": "qwen3-dllm",

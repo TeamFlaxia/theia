@@ -16,6 +16,8 @@ export interface CrowdSubscriptionOptions {
   baseUrl: string;
   createSocket?: SocketFactory;
   firstEventTimeoutMs?: number;
+  /** 最初のフレーム以降も含めた subscribe 全体の予算。 */
+  timeoutMs?: number;
 }
 
 export interface SubscriptionResult {
@@ -39,6 +41,7 @@ export class CrowdSubscription {
   private readonly baseUrl: string;
   private readonly createSocket: SocketFactory;
   private readonly firstEventTimeoutMs: number;
+  private readonly timeoutMs: number;
 
   constructor(options: CrowdSubscriptionOptions) {
     this.baseUrl = options.baseUrl
@@ -49,12 +52,29 @@ export class CrowdSubscription {
       options.createSocket ??
       ((url, protocols) => new WebSocket(url, protocols) as unknown as SocketLike);
     this.firstEventTimeoutMs =
-      typeof options.firstEventTimeoutMs === 'number' && options.firstEventTimeoutMs > 0
+      typeof options.firstEventTimeoutMs === 'number' &&
+      Number.isFinite(options.firstEventTimeoutMs) &&
+      options.firstEventTimeoutMs > 0
         ? options.firstEventTimeoutMs
         : 8_000;
+    this.timeoutMs =
+      typeof options.timeoutMs === 'number' &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? options.timeoutMs
+        : 120_000;
   }
 
-  collect(taskId: string, token: string, signal: AbortSignal): Promise<SubscriptionResult> {
+  /**
+   * @param deadline リクエスト全体の期限（performance.now() 基準）。渡された場合は
+   *   設定された timeoutMs より短い残り時間が全体予算として使われる。
+   */
+  collect(
+    taskId: string,
+    token: string,
+    signal: AbortSignal,
+    deadline?: number,
+  ): Promise<SubscriptionResult> {
     return new Promise<SubscriptionResult>((resolve, reject) => {
       if (signal.aborted) return reject(new Error('aborted'));
       if (!TASK_ID.test(taskId)) return reject(new Error('invalid_task_id'));
@@ -71,12 +91,13 @@ export class CrowdSubscription {
       let text = '';
       let meta: unknown;
       let settled = false;
-      let gotEvent = false;
       let firstTimer: ReturnType<typeof setTimeout>;
+      let totalTimer: ReturnType<typeof setTimeout>;
       const seenSequences = new Set<number>();
 
       const cleanup = () => {
         clearTimeout(firstTimer);
+        clearTimeout(totalTimer);
         socket.onopen = null;
         socket.onmessage = null;
         socket.onclose = null;
@@ -100,6 +121,12 @@ export class CrowdSubscription {
         () => finish(() => reject(new Error('first_event_timeout'))),
         this.firstEventTimeoutMs,
       );
+      // 既知フレームが続いても `done` が来ない場合は無限待ちしない。
+      const totalMs =
+        typeof deadline === 'number' && Number.isFinite(deadline)
+          ? Math.max(1, Math.min(this.timeoutMs, deadline - performance.now()))
+          : this.timeoutMs;
+      totalTimer = setTimeout(() => finish(() => reject(new Error('subscribe_timeout'))), totalMs);
 
       socket.onopen = () => {
         try {
@@ -121,7 +148,16 @@ export class CrowdSubscription {
         }
         if (!payload || typeof payload !== 'object') return;
         const record = payload as Record<string, unknown>;
-        gotEvent = true;
+        // 未知のフレームは「最初のイベント」ではない。first-event タイマーを
+        // 止めず、既知フレームが来るまで待ち続ける。
+        if (
+          record.type !== 'token' &&
+          record.type !== 'reset' &&
+          record.type !== 'error' &&
+          record.type !== 'done'
+        ) {
+          return;
+        }
         clearTimeout(firstTimer);
 
         if (record.type === 'token' && typeof record.token === 'string') {
@@ -153,8 +189,6 @@ export class CrowdSubscription {
           finish(() => resolve({ text, meta }));
         }
       };
-      // gotEvent は future の拡張用に保持（タイマーは最初のフレームで止まる）。
-      void gotEvent;
     });
   }
 }

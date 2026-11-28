@@ -26,11 +26,12 @@ class FakeSocket implements SocketLike {
   }
 }
 
-function holder() {
+function holder(options: { firstEventTimeoutMs?: number; timeoutMs?: number } = {}) {
   let socket: FakeSocket | undefined;
   const instance = new CrowdSubscription({
     baseUrl: 'https://crowd.example.com/crowd/',
-    firstEventTimeoutMs: 50,
+    firstEventTimeoutMs: options.firstEventTimeoutMs ?? 50,
+    timeoutMs: options.timeoutMs,
     createSocket: (url, protocols) => {
       socket = new FakeSocket(url, protocols);
       return socket;
@@ -96,5 +97,68 @@ describe('CrowdSubscription', () => {
       /invalid_subscribe_token/,
     );
     assert.equal(h.socket, undefined);
+  });
+
+  it('does not let an unknown frame stop the first-event timer', async () => {
+    const h = holder();
+    const junk = setTimeout(() => h.socket.emit({ type: 'heartbeat', value: 1 }), 5);
+    try {
+      await assert.rejects(
+        () => h.instance.collect('task_1', 'a.b', new AbortController().signal),
+        /first_event_timeout/,
+      );
+    } finally {
+      clearTimeout(junk);
+    }
+    assert.equal(h.socket.closed, true);
+  });
+
+  it('keeps flow-control acks working when unknown frames arrive first', async () => {
+    const h = holder();
+    const promise = h.instance.collect('task_1', 'a.b', new AbortController().signal);
+    h.socket.onopen?.();
+    h.socket.emit({ type: 'heartbeat' });
+    h.socket.emit({ type: 'token', token: ' hi', sequence: 1 });
+    h.socket.emit({ type: 'done' });
+    assert.equal((await promise).text, ' hi');
+    assert.deepEqual(h.socket.sent, [
+      JSON.stringify({ type: 'flow-control', version: 1 }),
+      JSON.stringify({ type: 'ack', sequence: 1 }),
+    ]);
+  });
+
+  it('enforces the overall timeout even when known frames keep arriving', async () => {
+    const h = holder({ firstEventTimeoutMs: 25, timeoutMs: 90 });
+    const startedAt = performance.now();
+    const promise = h.instance.collect('task_1', 'a.b', new AbortController().signal);
+    let sequence = 0;
+    const interval = setInterval(() => {
+      sequence += 1;
+      h.socket.emit({ type: 'token', token: 'x', sequence });
+    }, 5);
+    try {
+      await assert.rejects(() => promise, /subscribe_timeout/);
+    } finally {
+      clearInterval(interval);
+    }
+    assert.ok(performance.now() - startedAt < 500, 'must not wait forever for `done`');
+    assert.equal(h.socket.closed, true);
+  });
+
+  it('honors an explicit caller deadline instead of the configured timeout', async () => {
+    const h = holder({ firstEventTimeoutMs: 10, timeoutMs: 5_000 });
+    const deadline = performance.now() + 60;
+    const promise = h.instance.collect('task_1', 'a.b', new AbortController().signal, deadline);
+    let sequence = 0;
+    const interval = setInterval(() => {
+      sequence += 1;
+      h.socket.emit({ type: 'token', token: 'x', sequence });
+    }, 5);
+    try {
+      await assert.rejects(() => promise, /subscribe_timeout/);
+    } finally {
+      clearInterval(interval);
+    }
+    assert.ok(performance.now() < deadline + 500);
   });
 });

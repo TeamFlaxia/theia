@@ -4,6 +4,7 @@ import {
   clampMaxSteps,
   corsHeaders,
   isAllowedOrigin,
+  isRequestOriginAllowed,
   isSafeTaskId,
   sanitizeError,
   validateBaseUrl,
@@ -101,5 +102,18 @@ describe('CORS', () => {
     assert.equal(isAllowedOrigin('https://app.example.com', 'https://app.example.com'), true);
     assert.equal(isAllowedOrigin('https://app.example.com.evil', 'https://app.example.com'), false);
     assert.equal(isAllowedOrigin(undefined, undefined), true);
+  });
+
+  it('allows Origin-less safe requests but never an unauthenticated write', () => {
+    const allowed = 'https://app.example.com';
+    assert.equal(isRequestOriginAllowed(undefined, 'GET', allowed), true);
+    assert.equal(isRequestOriginAllowed(undefined, 'HEAD', allowed), true);
+    assert.equal(isRequestOriginAllowed(undefined, 'POST', allowed), false);
+    assert.equal(isRequestOriginAllowed(undefined, 'DELETE', allowed), false);
+    assert.equal(isRequestOriginAllowed('https://evil.example.com', 'GET', allowed), false);
+    assert.equal(isRequestOriginAllowed('https://evil.example.com', 'POST', allowed), false);
+    assert.equal(isRequestOriginAllowed(allowed, 'POST', allowed), true);
+    assert.equal(isRequestOriginAllowed('https://evil.example.com', 'OPTIONS', allowed), true);
+    assert.equal(isRequestOriginAllowed(undefined, 'POST'), true);
   });
 });

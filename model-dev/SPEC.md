@@ -62,10 +62,12 @@ tokenizer キーは非前置き: `tokenizer.ggml.*`。
 
 ## 5. 検証ゲート
 
-> **現状**: 以下はゲートの「定義」であり、CLI は定義の存在と JSON スキーマ（spec / artifact）
-> のみを検査する。C/T/G の実計測（loss、ECE、GGUF ロード、SHA 実ファイル照合など）は
-> まだ実行されない。`model.json` / `artifact.json` の revision / sha256 もプレースホルダで、
-> 実 pin に差し替えるまで G0 の実検証は成立しない。
+> **現状**: 以下はゲートの「定義」であり、既定の CLI は定義の存在と JSON スキーマ
+> （spec / artifact）のみを検査する。C/T/G のうち実計測が必要なもの（loss、ECE、
+> GGUF ロードなど）はまだ実行されない。
+> **G0 のみ例外**: `model.json` / `artifact.json` と `adapters.json` は実 pin に
+> 差し替えており、`--verify-download` を付けると HF から実ファイルを取得して
+> SHA-256 / サイズを照合する（`npm run validate:base` / `validate:adapters -- --verify-download`）。
 
 ### 変換直後 (C)
 

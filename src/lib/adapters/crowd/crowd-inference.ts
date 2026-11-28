@@ -127,6 +127,7 @@ export class CrowdInference implements InferencePort {
       baseUrl: this.baseUrl,
       createSocket: options.createSocket,
       firstEventTimeoutMs: this.firstEventTimeoutMs,
+      timeoutMs: this.timeoutMs,
     });
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
   }
@@ -360,6 +361,7 @@ export class CrowdInference implements InferencePort {
           submitted.taskIds[0],
           submitted.subscribeToken!,
           signal,
+          deadline,
         );
         text = ws.text;
         result = ws.meta;

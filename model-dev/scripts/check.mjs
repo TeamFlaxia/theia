@@ -2,8 +2,9 @@
  * model-dev の仕様検証 CLI。
  *   npm run validate:spec
  *   node --experimental-strip-types model-dev/scripts/check.mjs model-dev/model.json --contract
- *   node --experimental-strip-types model-dev/scripts/check.mjs model-dev/model.json --artifact model-dev/artifact.json
+ *   node --experimental-strip-types model-dev/scripts/check.mjs model-dev/model.json --artifact model-dev/artifact.json --verify-download
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   GATE_DEFINITIONS,
@@ -21,7 +22,8 @@ function fail(message) {
 const path = process.argv[2] ?? 'model-dev/model.json';
 const args = process.argv.slice(3);
 for (const flag of args.filter((arg) => arg.startsWith('--'))) {
-  if (!['--contract', '--artifact'].includes(flag)) fail(`unknown flag: ${flag}`);
+  if (!['--contract', '--artifact', '--verify-download'].includes(flag))
+    fail(`unknown flag: ${flag}`);
 }
 let parsed;
 try {
@@ -64,4 +66,23 @@ if (artifactIndex >= 0) {
     for (const message of pinned.errors) fail(message);
   }
   console.log(`[model-dev] artifact OK: ${checked.value.file}`);
+
+  if (args.includes('--verify-download')) {
+    const artifact = checked.value;
+    const response = await fetch(artifact.url, { redirect: 'follow' });
+    if (!response.ok) fail(`artifact download failed with HTTP ${response.status}`);
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > artifact.maxBytes) fail(`artifact download exceeds maxBytes`);
+      hash.update(chunk);
+    }
+    const sha256 = hash.digest('hex');
+    if (sha256 !== artifact.sha256) fail(`artifact SHA-256 mismatch: ${sha256}`);
+    if (size > artifact.maxBytes) fail(`artifact byte size mismatch: ${size}`);
+    console.log(
+      `[model-dev] G0 OK: ${size} bytes, sha256 ${sha256} (real file from ${artifact.url})`,
+    );
+  }
 }

@@ -9,6 +9,7 @@ import {
 } from '../../core/ensemble.ts';
 import type { ChatRequest, StreamEvent, SwarmMeta, TheiaSpan } from '../../core/types.ts';
 import type { InferencePort } from '../../ports/inference.ts';
+import { readTextBounded } from '../../server/body.ts';
 import { isSafeTaskId, validateBaseUrl } from '../../server/security.ts';
 import { entriesFromRound, type TrainingLogPort } from '../../server/training-log.ts';
 import { withTimeout } from './poll.ts';
@@ -82,6 +83,28 @@ function fetchBudget(deadline: number): number {
   return Math.min(MAX_FETCH_MS, Math.max(1, deadline - performance.now()));
 }
 
+/** signal / deadline のどちらか先に来たものでボディ読み取りを中断する。 */
+function requestGuard(
+  signal: AbortSignal,
+  deadline: number,
+): { promise: Promise<never>; clear: () => void } {
+  let timer: ReturnType<typeof setTimeout>;
+  let onAbort: () => void;
+  const promise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new Error('crowd_unavailable'));
+    timer = setTimeout(onAbort, Math.max(1, deadline - performance.now()));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return {
+    promise,
+    clear() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
 /**
  * Host-owned Delta Canvas を Crowd の `phase:'denoise'` タスクへ fan-out し、
  * 返った delta を `reduceRound` で決定的に畳み込む推論アダプタ。
@@ -137,6 +160,26 @@ export class EnsembleInference implements InferencePort {
     });
   }
 
+  /** response.json() / response.text() の代わりにバイト上限付きで読む。 */
+  private async readJson(
+    response: Response,
+    signal: AbortSignal,
+    deadline: number,
+  ): Promise<unknown> {
+    const guard = requestGuard(signal, deadline);
+    try {
+      const read = await readTextBounded(response.body, MAX_RESPONSE_BYTES, guard.promise);
+      if (!read.ok) {
+        throw new Error(
+          read.error === 'payload_too_large' ? 'response_too_large' : 'invalid_response',
+        );
+      }
+      return JSON.parse(read.text) as unknown;
+    } finally {
+      guard.clear();
+    }
+  }
+
   private async submit(
     payload: Record<string, unknown>,
     signal: AbortSignal,
@@ -157,7 +200,10 @@ export class EnsembleInference implements InferencePort {
         redirect: 'error',
       });
       if (!response.ok) throw new Error('crowd_submit_failed');
-      const body = (await response.json()) as { taskId?: string; id?: string };
+      const body = (await this.readJson(response, signal, deadline)) as {
+        taskId?: string;
+        id?: string;
+      };
       const taskId = body.taskId ?? body.id;
       if (!isSafeTaskId(taskId)) throw new Error('invalid_task_id');
       return taskId;
@@ -184,9 +230,14 @@ export class EnsembleInference implements InferencePort {
           { headers: this.headers(), signal: timed.signal, redirect: 'error' },
         );
         if (!response.ok) continue;
-        const text = await response.text();
-        if (new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES) return [];
-        task = JSON.parse(text) as TaskRecord;
+        const guard = requestGuard(signal, deadline);
+        try {
+          const read = await readTextBounded(response.body, MAX_RESPONSE_BYTES, guard.promise);
+          if (!read.ok) return [];
+          task = JSON.parse(read.text) as TaskRecord;
+        } finally {
+          guard.clear();
+        }
       } catch {
         return [];
       } finally {

@@ -1,4 +1,4 @@
-# Theia Alpha (0.1.0-alpha.1) — INTERNAL TEST ONLY, not a production release.
+# Theia Alpha (0.1.0-alpha.2) — INTERNAL TEST ONLY, not a production release.
 # There is no auth, no rate limiting, and no production observability.
 # Deploy manually only: see docs/release.md. No secrets/domains are stored here.
 name = "theia"

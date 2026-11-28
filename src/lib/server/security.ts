@@ -81,6 +81,20 @@ export function isAllowedOrigin(origin: string | undefined, allowed: string | un
   return origin === allowed;
 }
 
+/**
+ * Origin 検証。不一致 Origin は全メソッド拒否、Origin なしの安全なメソッドのみ許可。
+ * 同一オリジンの GET / HEAD と監視・ヘルスチェックは Origin を送らない。
+ */
+export function isRequestOriginAllowed(
+  origin: string | undefined,
+  method: string,
+  allowedOrigin?: string,
+): boolean {
+  if (!allowedOrigin) return true;
+  if (method === 'OPTIONS' || origin === allowedOrigin) return true;
+  return origin === undefined && (method === 'GET' || method === 'HEAD');
+}
+
 export function corsHeaders(
   origin: string | undefined,
   allowedOrigin?: string,

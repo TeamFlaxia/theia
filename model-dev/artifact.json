@@ -1,9 +1,9 @@
 {
   "modelId": "theia-dllm-06b",
-  "repo": "Qwen/Qwen3-0.6B",
-  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "file": "theia-dllm-06b-q4_0.gguf",
-  "url": "https://huggingface.co/Qwen/Qwen3-0.6B/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/theia-dllm-06b-q4_0.gguf",
-  "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-  "maxBytes": 912680550
+  "repo": "RemydreScarlet/qwen3-0.6b-diffusion-bd3lm-GGUF",
+  "revision": "fd3fb1978befe31cff16ab6cfcd4d5184cca0e9b",
+  "file": "qwen3-bd3lm-q4_0.gguf",
+  "url": "https://huggingface.co/RemydreScarlet/qwen3-0.6b-diffusion-bd3lm-GGUF/resolve/fd3fb1978befe31cff16ab6cfcd4d5184cca0e9b/qwen3-bd3lm-q4_0.gguf",
+  "sha256": "0f13278bde4d700118c8cf13d293af897a8974e74293de887aa383c567352a8e",
+  "maxBytes": 402653184
 }

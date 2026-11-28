@@ -8,8 +8,8 @@
 
 ## バージョンとタグ
 
-- バージョン: `0.1.0-alpha.1`
-- タグ形式: `theia-v<version>`（例: `theia-v0.1.0-alpha.1`）
+- バージョン: `0.1.0-alpha.2`
+- タグ形式: `theia-v<version>`（例: `theia-v0.1.0-alpha.2`）
 - GitHub Release: **prerelease**（`--prerelease`）
 
 タグは main の CI（cross-repo Rust CLI E2E を含む）が通ったコミットに付けます。
@@ -25,8 +25,8 @@ FriedFlaxia の commit pin がないため、CI と同じ `main` ref を使い�
 
 ```bash
 # 例（git 操作はリリース担当者が実行）
-git tag -a theia-v0.1.0-alpha.1 -m "Theia alpha 0.1.0-alpha.1 (internal test)"
-git push origin theia-v0.1.0-alpha.1
+git tag -a theia-v0.1.0-alpha.2 -m "Theia alpha 0.1.0-alpha.2 (internal test)"
+git push origin theia-v0.1.0-alpha.2
 ```
 
 ## 自動リリース（GitHub Actions）
@@ -42,23 +42,43 @@ git push origin theia-v0.1.0-alpha.1
 4. Release は `prerelease: true`。成果物は tarball のみで、npm registry へ
    publish しません。
 
-**この workflow は Cloudflare へのデプロイを一切行いません。** デプロイは
-以下の手動手順でのみ実施します。
+## 継続デプロイ（Cloudflare Pages / alpha プレビュー）
 
-## 手動デプロイ（Cloudflare Pages）
+`.github/workflows/deploy-pages.yml` は `theia-v*` のタグ push と
+`workflow_dispatch` で動きます。lint / typecheck / cross-repo Rust CLI E2E /
+`npm run validate:base` / `npm run validate:adapters -- --verify-download` /
+`npm run build` をすべて通したあと、`--branch=alpha` で Pages に配置します。
+**production branch (main) は上書きしません。** 配置先は
+`https://alpha.<project>.pages.dev` です。
+
+事前準備（1 回だけ）:
 
 ```bash
-git checkout theia-v0.1.0-alpha.1
+# Pages プロジェクトが無い場合のみ
+npx wrangler pages project create theia --production-branch main
+```
+
+GitHub Repository secrets に以下を設定してください（値はリポジトリに書きません）。
+- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare アカウント ID
+- `CLOUDFLARE_API_TOKEN` — _Account > Cloudflare Pages > Edit_ 権限の専用トークン
+
+`GITHUB_TOKEN` は workflow の `permissions: deployments: write` により自動で
+提供されます。手動で配置したい場合は Actions タブの `Deploy Theia Alpha to
+Cloudflare Pages` を `workflow_dispatch` で起動し、`branch` を指定します。
+
+## 手動デプロイ（CD を使わない場合）
+
+```bash
+git checkout theia-v0.1.0-alpha.2
 npm ci
 npm run build
 
 # 非ローカル環境では THEIA_ALLOWED_ORIGIN を必ず設定する（未設定は origin チェック無し）
 npx wrangler pages secret put THEIA_ALLOWED_ORIGIN --project-name theia
 
-npx wrangler pages deploy dist --project-name theia
+npx wrangler pages deploy dist --project-name theia --branch alpha
 ```
 
-`wrangler pages deploy dist --project-name theia` は手動でだけ実行してください。
 `THEIA_ALLOWED_ORIGIN` には実際の UI origin を入れ、リポジトリや
 `wrangler.toml` に real な origin / secret を書かないでください。
 

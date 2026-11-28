@@ -9,7 +9,7 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 
 ## 現在の状態 — Theia Alpha（内部テスト限定）
 
-> **`0.1.0-alpha.1` は内部テスト用の alpha です。本番リリースではありません。**
+> **`0.1.0-alpha.2` は内部テスト用の alpha です。本番リリースではありません。**
 > 品質・安全性・性能の保証はせず、内部検証とアルゴリズム評価のみを目的とします。
 - **ベース dLLM**: 0.6B base `qwen3-0.6b-diffusion-bd3lm`（Qwen3-0.6B 由来、
   `qwen3-dllm` / Q4_0、`model-dev/model.json` のピン）。
@@ -21,10 +21,13 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
   expert の payload 送信は `THEIA_ENSEMBLE_SEND_EXPERT=1` で有効化します。
   LoRA adapter は**内部テスト用の成果物**であり、Crowd 側の T5（adapter pin と
   `theia-expert-*` capability の配布）が必要です。
-- **実 pin あり**: `code` / `math` / `chat` の GGUF を
-  `RemydreScarlet/theia-lora-adapters` の immutable revision で公開し、
-  [`model-dev/adapters.json`](model-dev/adapters.json) に SHA-256 / サイズを記録しました。
-  `npm run validate:adapters -- --verify-download` で実ファイル照合（G0 相当）が通ります。
+- **実 pin あり**: base は `RemydreScarlet/qwen3-0.6b-diffusion-bd3lm-GGUF`
+  （`fd3fb197…`、Q4_0、342 MB）、`code` / `math` / `chat` は
+  `RemydreScarlet/theia-lora-adapters` の immutable revision で公開しました。
+  SHA-256 / サイズは [`model-dev/artifact.json`](model-dev/artifact.json) と
+  [`model-dev/adapters.json`](model-dev/adapters.json) に記録し、
+  `npm run validate:base` / `npm run validate:adapters -- --verify-download`
+  で実ファイル照合（G0）が通ります。
 
 **明示的な制限（未完成 / 未検証）**
 - 公開済み LoRA adapter は **SplitMix64 の決定的シード**であり、学習済みではありません。
@@ -136,7 +139,7 @@ npx wrangler pages secret put CROWD_API_KEY --project-name theia
 {
   "ok": true,
   "service": "theia",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "mode": "demo",
   "inference": "demo",
   "degraded": false,

@@ -164,6 +164,50 @@ describe('CrowdInference WebSocket subscribe', () => {
     assert.equal(text, 'stream');
     assert.equal(polls, 0);
   });
+
+  it('honors the request deadline when a subscribe socket goes silent after one frame', async () => {
+    let polls = 0;
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks'))
+        return json({ taskId: 'task_quiet', subscribeToken: 'tok' });
+      polls += 1;
+      return json({ status: 'processing' });
+    };
+    const socket = {
+      url: '',
+      onmessage: null as ((event: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as ((error: unknown) => void) | null,
+      send() {},
+      close() {},
+    };
+    const adapter = new CrowdInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      subscribe: true,
+      createSocket: () => socket,
+      pollIntervalMs: 1,
+      timeoutMs: 100,
+      firstEventTimeoutMs: 500,
+    });
+    // 既知フレームを 1 回だけ送り、その後は完全に沈黙する上流。
+    const firstFrame = setTimeout(() => {
+      socket.onmessage?.({ data: JSON.stringify({ type: 'token', token: 'stream', sequence: 1 }) });
+    }, 5);
+    let guardTimer: ReturnType<typeof setTimeout> | undefined;
+    const guard = new Promise<never>((_resolve, reject) => {
+      guardTimer = setTimeout(() => reject(new Error('stream_hung')), 600);
+    });
+    try {
+      // 旧実装では first-event タイマーが止まり、done を待って永遠にハングする。
+      await assert.rejects(() => Promise.race([collect(adapter), guard]), /crowd_unavailable/);
+    } finally {
+      clearTimeout(firstFrame);
+      clearTimeout(guardTimer);
+    }
+    assert.equal(polls, 0);
+  });
 });
 
 describe('CrowdInference terminal errors', () => {

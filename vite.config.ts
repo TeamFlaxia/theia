@@ -6,6 +6,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { originFrom, sendWebResponse, toWebRequest } from './server/http-adapter.ts';
 import { createDeps } from './src/lib/server/compose.ts';
 import { handleApi } from './src/lib/server/handler.ts';
+import { apiFailure } from './src/lib/server/http-error.ts';
 
 /**
  * `npm run dev` / `npm run preview` だけで /api も動かすためのミドルウェア。
@@ -13,7 +14,7 @@ import { handleApi } from './src/lib/server/handler.ts';
  */
 let envOverride: NodeJS.ProcessEnv = process.env;
 
-function apiMiddleware(
+export function apiMiddleware(
   req: Connect.IncomingMessage,
   res: import('node:http').ServerResponse,
   next: Connect.NextFunction,
@@ -30,14 +31,15 @@ function apiMiddleware(
       const request = await toWebRequest(req, origin, res);
       const response = await handleApi(request, createDeps(envOverride));
       await sendWebResponse(res, response);
-    } catch {
+    } catch (error) {
       if (res.headersSent || res.writableEnded) {
         res.destroy();
         return;
       }
-      res.statusCode = 500;
+      const failure = apiFailure(label, error);
+      res.statusCode = failure.status;
       res.setHeader('content-type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ error: `${label}_failed` }));
+      res.end(failure.body);
     }
   })();
 }

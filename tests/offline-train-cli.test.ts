@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 
 const script = new URL('../scripts/offline-train.mjs', import.meta.url).pathname;
@@ -81,5 +81,27 @@ describe('offline-train CLI', () => {
     const piped = run(['--task', 'es'], 'cat');
     const direct = run(['--task', 'es']);
     assert.deepEqual(piped, direct);
+  });
+
+  it('rejects zero and negative alpha/lr with a clear error', () => {
+    const cases: Array<[string[], string]> = [
+      [['--task', 'es', '--alpha', '0'], 'alpha_must_be_positive'],
+      [['--task', 'es', '--alpha', '-0.1'], 'alpha_must_be_positive'],
+      [['--task', 'sft', '--lr', '0'], 'lr_must_be_positive'],
+      [['--task', 'sft', '--lr', '-1'], 'lr_must_be_positive'],
+      [['--task', 'grpo', '--lr', '0'], 'lr_must_be_positive'],
+      [['--task', 'grpo', '--lr', '-1'], 'lr_must_be_positive'],
+    ];
+    for (const [args, expected] of cases) {
+      const result = spawnSync(process.execPath, ['--experimental-strip-types', script, ...args], {
+        input: JSON.stringify(entries),
+        encoding: 'utf8',
+        env: { ...process.env, THEIA_OFFLINE_TRAIN_CMD: '' },
+      });
+      assert.notEqual(result.status, 0, `must reject ${args.join(' ')}`);
+      assert.match(result.stderr, new RegExp(expected));
+    }
+    // x は負や 0 でもよい（学習率とは別の入力）。
+    assert.equal((run(['--task', 'sft', '--x', '0']) as { x: number }).x, 0);
   });
 });

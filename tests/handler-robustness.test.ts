@@ -158,6 +158,52 @@ describe('handler hardening', () => {
     assert.equal(denied.headers.get('access-control-allow-origin'), null);
   });
 
+  it('allows origin-less GET health checks but blocks cross-site writes', async () => {
+    const withAllow = deps({ allowedOrigin: 'https://app.example.com' });
+
+    // 同一オリジンのブラウザ GET / 監視は Origin を送らないため許可されるべき。
+    const health = await handleApi(new Request('http://localhost/api/health'), withAllow);
+    assert.equal(health.status, 200);
+    assert.equal(((await health.json()) as { ok: boolean }).ok, true);
+
+    const head = await handleApi(
+      new Request('http://localhost/api/health', { method: 'HEAD' }),
+      withAllow,
+    );
+    assert.notEqual(head.status, 403);
+
+    // Origin のない POST と不一致 Origin は引き続き拒否する。
+    const postWithoutOrigin = await handleApi(post(validBody), withAllow);
+    assert.equal(postWithoutOrigin.status, 403);
+    const crossSitePost = await handleApi(
+      post(validBody, { origin: 'https://evil.example.com' }),
+      withAllow,
+    );
+    assert.equal(crossSitePost.status, 403);
+    const crossSiteGet = await handleApi(
+      new Request('http://localhost/api/health', {
+        headers: { origin: 'https://evil.example.com' },
+      }),
+      withAllow,
+    );
+    assert.equal(crossSiteGet.status, 403);
+
+    // 一致する Origin の読み取りと書き込みは成功する。
+    const allowedGet = await handleApi(
+      new Request('http://localhost/api/health', {
+        headers: { origin: 'https://app.example.com' },
+      }),
+      withAllow,
+    );
+    assert.equal(allowedGet.status, 200);
+    const allowedPost = await handleApi(
+      post(validBody, { origin: 'https://app.example.com' }),
+      withAllow,
+    );
+    assert.equal(allowedPost.status, 200);
+    await allowedPost.text();
+  });
+
   it('sanitizes an error event emitted by the inference port', async () => {
     const response = await handleApi(
       post(validBody),

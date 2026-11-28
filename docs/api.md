@@ -9,7 +9,7 @@ handler で、Cloudflare Pages Functions / Node / Vite dev から同じ関数を
 {
   "ok": true,
   "service": "theia",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "mode": "demo",
   "inference": "demo",
   "degraded": false,
@@ -23,7 +23,7 @@ Crowd を要求したが使えない場合（`handler.ts:169-183`）:
 {
   "ok": true,
   "service": "theia",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "mode": "crowd",
   "inference": "demo",
   "degraded": true,

@@ -1,0 +1,85 @@
+name: Deploy Theia Alpha to Cloudflare Pages
+
+# Alpha CD: deploy a verified tag to the `alpha` preview branch of the Pages
+# project. The production branch (main) is deliberately not overwritten here.
+# Requires repository secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN
+# (a token with Account > Cloudflare Pages > Edit).
+
+on:
+  push:
+    tags:
+      - "theia-v*"
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pages branch/alias to deploy
+        required: false
+        default: alpha
+        type: string
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.17"
+          cache: npm
+
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/theia-v')
+        run: |
+          package_version="$(node -p "require('./package.json').version")"
+          expected="theia-v${package_version}"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package version ($expected)"
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+      # Keep the same cross-repo Rust CLI E2E assertion as ci.yml / release.yml.
+      - name: Checkout friedflaxia for the cross-repo E2E
+        uses: actions/checkout@v4
+        with:
+          repository: TeamFlaxia/friedflaxia
+          ref: main
+          path: friedflaxia
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test (cross-repo Rust CLI E2E must not be skipped)
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee theia-test.log
+          grep -qE '✔ es-lora: toEsRound|ok [0-9]+ - es-lora: toEsRound の JSON がそのまま受理される$' theia-test.log
+
+      - name: Verify real model pins (G0)
+        run: |
+          npm run validate:base
+          npm run validate:adapters -- --verify-download
+
+      - run: npm run build
+
+      - name: Deploy to Cloudflare Pages
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          command: pages deploy dist --project-name=theia --branch=${{ inputs.branch || 'alpha' }}
+
+      - name: Show deployment URL
+        env:
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
+          ALIAS_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
+        run: |
+          echo "deployment: $DEPLOYMENT_URL"
+          echo "alias: $ALIAS_URL"

@@ -4,6 +4,7 @@ import type { TheiaDeps } from './compose.ts';
 import {
   clampMaxSteps,
   corsHeaders,
+  isRequestOriginAllowed,
   isSafeTaskId,
   sanitizeError,
   validateModelId,
@@ -155,7 +156,7 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
   const origin = request.headers.get('origin') ?? undefined;
   const cors = corsHeaders(origin, deps.allowedOrigin);
 
-  if (deps.allowedOrigin && origin !== deps.allowedOrigin && request.method !== 'OPTIONS') {
+  if (!isRequestOriginAllowed(origin, request.method, deps.allowedOrigin)) {
     return json({ error: 'origin_forbidden' }, 403, cors);
   }
 

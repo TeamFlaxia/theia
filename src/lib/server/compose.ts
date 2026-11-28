@@ -45,7 +45,7 @@ export interface TheiaDeps {
   trainingLog?: TrainingLogPort;
 }
 
-export const THEIA_VERSION = '0.1.0-alpha.1';
+export const THEIA_VERSION = '0.1.0-alpha.2';
 export const DEFAULT_MODEL = 'theia-demo-2b';
 
 /** @flaxia/sdk の isTheiaExpertId と同じ形式（小文字英数字とハイフン、最大 51 文字）。 */
