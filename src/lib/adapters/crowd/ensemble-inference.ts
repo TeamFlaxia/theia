@@ -18,6 +18,11 @@ export interface DraftCanvas {
   spans: TheiaSpan[];
 }
 
+/** fan-out を抑える既定のラウンド数。明示指定は常に尊重する。 */
+export const DEFAULT_MAX_ROUNDS = 3;
+/** ラウンド内で最初の Crowd 応答を待つ既定予算（end-to-end 期限を上限とする）。 */
+export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 30_000;
+
 export interface EnsembleInferenceOptions {
   baseUrl: string;
   apiKey: string;
@@ -31,6 +36,8 @@ export interface EnsembleInferenceOptions {
   steps?: number;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  /** 各ラウンドの poll 予算。超えたら空の成功ではなく crowd_unavailable にする。 */
+  firstEventTimeoutMs?: number;
   config?: Partial<EnsembleConfig>;
   allowedHosts?: readonly string[];
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
@@ -68,6 +75,12 @@ function draftFromRequest(request: ChatRequest): DraftCanvas {
   return { text, spans };
 }
 const MAX_RESPONSE_BYTES = 512_000;
+const MAX_FETCH_MS = 30_000;
+
+/** deadline までの残りを fetch の timeout に変換する（最低 1ms）。 */
+function fetchBudget(deadline: number): number {
+  return Math.min(MAX_FETCH_MS, Math.max(1, deadline - performance.now()));
+}
 
 /**
  * Host-owned Delta Canvas を Crowd の `phase:'denoise'` タスクへ fan-out し、
@@ -89,6 +102,7 @@ export class EnsembleInference implements InferencePort {
   private readonly steps: number;
   private readonly pollIntervalMs: number;
   private readonly timeoutMs: number;
+  private readonly firstEventTimeoutMs: number;
   private readonly config: Partial<EnsembleConfig>;
   private readonly doFetch: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly trainingLog?: TrainingLogPort;
@@ -103,10 +117,14 @@ export class EnsembleInference implements InferencePort {
     if (options.draft && options.draft.text.length > 16_000)
       throw new Error('draft_canvas_too_large');
     this.draft = options.draft;
-    this.maxRounds = positiveOr(options.maxRounds, 8);
+    this.maxRounds = positiveOr(options.maxRounds, DEFAULT_MAX_ROUNDS);
     this.steps = positiveOr(options.steps, 8);
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
+    this.firstEventTimeoutMs = Math.min(
+      this.timeoutMs,
+      positiveOr(options.firstEventTimeoutMs, DEFAULT_FIRST_EVENT_TIMEOUT_MS),
+    );
     this.config = options.config ?? {};
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.trainingLog = options.trainingLog;
@@ -119,8 +137,12 @@ export class EnsembleInference implements InferencePort {
     });
   }
 
-  private async submit(payload: Record<string, unknown>, signal: AbortSignal): Promise<string> {
-    const timed = withTimeout(signal, Math.min(this.timeoutMs, 30_000));
+  private async submit(
+    payload: Record<string, unknown>,
+    signal: AbortSignal,
+    deadline: number,
+  ): Promise<string> {
+    const timed = withTimeout(signal, fetchBudget(deadline));
     try {
       const response = await this.doFetch(`${this.baseUrl}/crowd/tasks`, {
         method: 'POST',
@@ -144,25 +166,18 @@ export class EnsembleInference implements InferencePort {
     }
   }
 
-  private async poll(taskId: string, signal: AbortSignal): Promise<unknown[]> {
-    const deadline = performance.now() + this.timeoutMs;
+  private async poll(taskId: string, signal: AbortSignal, deadline: number): Promise<unknown[]> {
     for (;;) {
-      if (signal.aborted || performance.now() >= deadline) return [];
-      const wait = Math.min(this.pollIntervalMs, Math.max(1, deadline - performance.now()));
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          signal.removeEventListener('abort', onAbort);
-          resolve();
-        }, wait);
-        const onAbort = () => {
-          clearTimeout(timer);
-          signal.removeEventListener('abort', onAbort);
-          resolve();
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
       if (signal.aborted) return [];
-      const timed = withTimeout(signal, Math.min(this.timeoutMs, 30_000));
+      // 期限切れは「このラウンドは何もなかった」ではなく失敗として扱う。
+      if (performance.now() >= deadline) throw new Error('crowd_unavailable');
+      const wait = Math.min(this.pollIntervalMs, Math.max(1, deadline - performance.now()));
+      await sleep(wait, signal);
+      if (signal.aborted) return [];
+      if (performance.now() >= deadline) throw new Error('crowd_unavailable');
+
+      const timed = withTimeout(signal, fetchBudget(deadline));
+      let task: TaskRecord | undefined;
       try {
         const response = await this.doFetch(
           `${this.baseUrl}/crowd/tasks/${encodeURIComponent(taskId)}`,
@@ -171,20 +186,23 @@ export class EnsembleInference implements InferencePort {
         if (!response.ok) continue;
         const text = await response.text();
         if (new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES) return [];
-        const task = JSON.parse(text) as TaskRecord;
-        if (task.status === 'failed') return [];
-        if (task.status !== 'done') continue;
-        const result = task.result;
-        if (result && typeof result === 'object') {
-          const deltas = (result as Record<string, unknown>).deltas;
-          return Array.isArray(deltas) ? deltas : [];
-        }
-        return [];
+        task = JSON.parse(text) as TaskRecord;
       } catch {
         return [];
       } finally {
         timed.clear();
       }
+      // fetch が abort を無視して遅れて返っても、予算超過は fail にする。
+      if (performance.now() >= deadline) throw new Error('crowd_unavailable');
+      if (!task || typeof task !== 'object') continue;
+      if (task.status === 'failed') return [];
+      if (task.status !== 'done') continue;
+      const result = task.result;
+      if (result && typeof result === 'object') {
+        const deltas = (result as Record<string, unknown>).deltas;
+        return Array.isArray(deltas) ? deltas : [];
+      }
+      return [];
     }
   }
 
@@ -225,6 +243,8 @@ export class EnsembleInference implements InferencePort {
   }
 
   async *stream(request: ChatRequest, signal: AbortSignal): AsyncIterable<StreamEvent> {
+    // 全ラウンドで共有する 1 リクエスト 1 つの deadline。ラウンドごとに作り直さない。
+    const deadline = performance.now() + this.timeoutMs;
     const model = request.model ?? this.model;
     const draft = this.draft ?? draftFromRequest(request);
     let state = createEnsemble(draft.text, draft.spans, {
@@ -234,7 +254,11 @@ export class EnsembleInference implements InferencePort {
     let totalTokens = 0;
 
     for (let round = 1; round <= this.maxRounds; round += 1) {
-      if (signal.aborted || isStopped(state, this.config)) break;
+      if (signal.aborted) return;
+      // ラウンドをまたいで期限を過ぎたら、空の成功を出さず即失敗させる。
+      if (performance.now() >= deadline) throw new Error('crowd_unavailable');
+      if (isStopped(state, this.config)) break;
+      const roundDeadline = Math.min(deadline, performance.now() + this.firstEventTimeoutMs);
       const roundStartedAt = performance.now();
       const snap = snapshot(state.canvas);
       const settled = await Promise.allSettled(
@@ -250,10 +274,12 @@ export class EnsembleInference implements InferencePort {
               steps: this.steps,
             },
             signal,
+            roundDeadline,
           ),
         ),
       );
       if (signal.aborted) return;
+      if (performance.now() >= deadline) throw new Error('crowd_unavailable');
       const dispatched = settled.flatMap((entry, index) =>
         entry.status === 'fulfilled' ? [{ id: entry.value, expert: this.experts[index] }] : [],
       );
@@ -262,7 +288,7 @@ export class EnsembleInference implements InferencePort {
       // 各タスクの delta をそのタスクの expert に束縛し、なりすましを除く。
       const batches = await Promise.all(
         dispatched.map(async ({ id, expert }) => {
-          const deltas = await this.poll(id, signal);
+          const deltas = await this.poll(id, signal, roundDeadline);
           if (!this.sendExpert) return deltas;
           return deltas.filter(
             (delta) =>
@@ -331,6 +357,22 @@ export class EnsembleInference implements InferencePort {
     if (signal.aborted) return;
     yield { type: 'done', usage: { steps: state.round, tokens: totalTokens } };
   }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function positiveOr(value: number | undefined, fallback: number): number {

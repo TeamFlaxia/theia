@@ -19,7 +19,9 @@ THEIA_MODEL = "theia-demo-2b"
 # THEIA_ENSEMBLE = "1"
 # Expert IDs: SDK format (lowercase alphanumeric and hyphens, up to 51 chars).
 # THEIA_ENSEMBLE_EXPERTS = "code,math"
-# THEIA_ENSEMBLE_MAX_ROUNDS = "8"
+# THEIA_ENSEMBLE_MAX_ROUNDS = "3"
+# Per-round budget until the first Crowd response for the host reducer (ms).
+# THEIA_ENSEMBLE_FIRST_EVENT_MS = "30000"
 # LoRA experts (T5+ only). Off by default: no `expert` in the payload.
 # Requires Crowd nodes with THEIA_LORA_ADAPTERS pins and theia-expert-* capabilities;
 # adapter-loaded nodes reject expert-less payloads.

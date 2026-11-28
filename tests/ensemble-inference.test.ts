@@ -42,6 +42,44 @@ async function collect(
   return events;
 }
 
+/** 毎ラウンド 1 つのデルタを返すが commit させない: ラウンド数だけを観測する fake。 */
+function neverCommitFetch(): { fetchImpl: FetchImpl; submits(): number } {
+  let submits = 0;
+  let payload: Record<string, any> = {};
+  return {
+    submits: () => submits,
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        submits += 1;
+        payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
+        return json({ taskId: `task_${submits}` });
+      }
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(
+              `d_${payload.round}`,
+              'base',
+              canvas.version,
+              payload.round,
+              [span.start, span.end],
+              'Crowd',
+            ),
+          ],
+        },
+      });
+    },
+  };
+}
+
+const noCommitConfig = { minRounds: 99, patience: 99 };
+
 describe('EnsembleInference request canvas', () => {
   it('builds the canvas from the user message when no draft is given', async () => {
     let seenCanvas: { text: string; spans: unknown[] } | undefined;
@@ -236,5 +274,137 @@ describe('EnsembleInference', () => {
       draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
     });
     assert.deepEqual(await collect(adapter, controller.signal), []);
+  });
+});
+
+describe('EnsembleInference budgets', () => {
+  it('stops after the default 3 rounds when maxRounds is omitted', async () => {
+    const fake = neverCommitFetch();
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fake.fetchImpl as never,
+      pollIntervalMs: 1,
+      experts: ['base'],
+      config: noCommitConfig,
+    });
+    const events = await collect(adapter);
+    assert.equal(fake.submits(), 3);
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  it('honors an explicit maxRounds of 8', async () => {
+    const fake = neverCommitFetch();
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fake.fetchImpl as never,
+      pollIntervalMs: 1,
+      maxRounds: 8,
+      experts: ['base'],
+      config: noCommitConfig,
+    });
+    const events = await collect(adapter);
+    assert.equal(fake.submits(), 8);
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  it('fails when a round produces no first event before its budget', async () => {
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_never' });
+      return json({ status: 'processing' });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      firstEventTimeoutMs: 20,
+      timeoutMs: 2_000,
+      maxRounds: 1,
+      experts: ['base'],
+    });
+    const startedAt = performance.now();
+    await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+    // 予算を過ぎたら end-to-end timeout (2s) を待たずに fail すること。
+    assert.ok(performance.now() - startedAt < 500);
+  });
+
+  it('accepts a first event that arrives inside the budget', async () => {
+    let payload: Record<string, any> = {};
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
+        return json({ taskId: 'task_in_time' });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(
+              'd_in_time',
+              'base',
+              canvas.version,
+              payload.round,
+              [span.start, span.end],
+              'Crowd',
+            ),
+          ],
+        },
+      });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      firstEventTimeoutMs: 500,
+      timeoutMs: 2_000,
+      maxRounds: 1,
+      experts: ['base'],
+    });
+    const events = await collect(adapter);
+    const tokens = events
+      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
+      .map((event) => event.token)
+      .join('');
+    assert.equal(tokens, 'Crowd');
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  it('enforces one request-wide deadline across rounds without an empty success', async () => {
+    const fake = neverCommitFetch();
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fake.fetchImpl as never,
+      pollIntervalMs: 1,
+      timeoutMs: 50,
+      firstEventTimeoutMs: 5_000,
+      experts: ['base'],
+      config: noCommitConfig,
+    });
+    const events: StreamEvent[] = [];
+    await assert.rejects(async () => {
+      for await (const event of adapter.stream(
+        { messages: [{ role: 'user', content: 'hi' }] },
+        new AbortController().signal,
+      )) {
+        events.push(event);
+        // ラウンド 1 の meta を読んだ時点で共通 deadline を過ぎさせる。
+        if (event.type === 'meta') await new Promise((resolve) => setTimeout(resolve, 70));
+      }
+    }, /crowd_unavailable/);
+    assert.equal(fake.submits(), 1);
+    assert.equal(
+      events.some((event) => event.type === 'done'),
+      false,
+    );
   });
 });

@@ -76,28 +76,29 @@ npm run serve:node   # http://localhost:3100 （dist + /api を同一プロセ�
 
 ## 環境変数
 
-| 変数                         | 既定              | 説明                                                 |
-| ---------------------------- | ----------------- | ---------------------------------------------------- |
-| `THEIA_INFERENCE_MODE`       | `demo`            | `demo` または `crowd`                                |
-| `THEIA_MODEL`                | `theia-demo-2b`   | UI に表示するモデル名                                |
-| `THEIA_DEMO_DELAY_MS`        | `18`              | demo のトークン間隔（テストでは 0）                  |
-| `CROWD_ORCHESTRATOR_URL`     | —                 | Crowd orchestrator のルート                          |
-| `CROWD_API_KEY`              | —                 | Crowd の API キー（secret）                          |
-| `THEIA_CROWD_WORKLOAD`       | `theia-inference` | 投入する workload 名                                 |
-| `THEIA_ALLOWED_ORIGIN`       | —                 | 設定時はこの Origin 以外を 403 で拒否                |
-| `THEIA_CROWD_ALLOWED_HOSTS`  | —                 | Crowd ホスト許可リスト（空の明示値は全拒否）         |
-| `THEIA_CROWD_REPLICAS`       | `1`               | ヘッジ用レプリカ数（1〜4）                           |
-| `THEIA_CROWD_POLL_MS`        | `25`              | 初回ポーリング間隔                                   |
-| `THEIA_CROWD_MAX_POLL_MS`    | `600`             | ポーリング間隔の上限                                 |
-| `THEIA_CROWD_TIMEOUT_MS`     | `120000`          | end-to-end 期限                                      |
-| `THEIA_CROWD_FIRST_EVENT_MS` | `8000`            | 最初の Crowd 応答までの予算（超過で demo へ）        |
-| `THEIA_ENSEMBLE`             | —                 | `1` で Delta Canvas の host reducer を有効化         |
-| `THEIA_ENSEMBLE_EXPERTS`     | `base`            | fan-out する expert ID（カンマ区切り、SDK 形式のみ） |
-| `THEIA_ENSEMBLE_SEND_EXPERT` | —                 | `1` で payload に `expert` を送信（T5 以降）         |
-| `THEIA_ENSEMBLE_MAX_ROUNDS`  | `8`               | denoise ラウンド上限                                 |
-| `THEIA_CROWD_SUBSCRIBE`      | —                 | `1` で WS subscribe によるトークン受信を有効化       |
-| `THEIA_TRAINING_LOG`         | —                 | `1` でコミットログを収集（既定は無効）               |
-| `THEIA_OFFLINE_TRAIN_CMD`    | —                 | オフライン CLI が JSON を渡す先（未設定なら stdout） |
+| 変数                            | 既定              | 説明                                                   |
+| ------------------------------- | ----------------- | ------------------------------------------------------ |
+| `THEIA_INFERENCE_MODE`          | `demo`            | `demo` または `crowd`                                  |
+| `THEIA_MODEL`                   | `theia-demo-2b`   | UI に表示するモデル名                                  |
+| `THEIA_DEMO_DELAY_MS`           | `18`              | demo のトークン間隔（テストでは 0）                    |
+| `CROWD_ORCHESTRATOR_URL`        | —                 | Crowd orchestrator のルート                            |
+| `CROWD_API_KEY`                 | —                 | Crowd の API キー（secret）                            |
+| `THEIA_CROWD_WORKLOAD`          | `theia-inference` | 投入する workload 名                                   |
+| `THEIA_ALLOWED_ORIGIN`          | —                 | 設定時はこの Origin 以外を 403 で拒否                  |
+| `THEIA_CROWD_ALLOWED_HOSTS`     | —                 | Crowd ホスト許可リスト（空の明示値は全拒否）           |
+| `THEIA_CROWD_REPLICAS`          | `1`               | ヘッジ用レプリカ数（1〜4）                             |
+| `THEIA_CROWD_POLL_MS`           | `25`              | 初回ポーリング間隔                                     |
+| `THEIA_CROWD_MAX_POLL_MS`       | `600`             | ポーリング間隔の上限                                   |
+| `THEIA_CROWD_TIMEOUT_MS`        | `120000`          | end-to-end 期限                                        |
+| `THEIA_CROWD_FIRST_EVENT_MS`    | `8000`            | 最初の Crowd 応答までの予算（超過で demo へ）          |
+| `THEIA_ENSEMBLE`                | —                 | `1` で Delta Canvas の host reducer を有効化           |
+| `THEIA_ENSEMBLE_EXPERTS`        | `base`            | fan-out する expert ID（カンマ区切り、SDK 形式のみ）   |
+| `THEIA_ENSEMBLE_SEND_EXPERT`    | —                 | `1` で payload に `expert` を送信（T5 以降）           |
+| `THEIA_ENSEMBLE_MAX_ROUNDS`     | `3`               | denoise ラウンド上限                                   |
+| `THEIA_ENSEMBLE_FIRST_EVENT_MS` | `30000`           | ラウンド内の最初の Crowd 応答までの予算（超過で fail） |
+| `THEIA_CROWD_SUBSCRIBE`         | —                 | `1` で WS subscribe によるトークン受信を有効化         |
+| `THEIA_TRAINING_LOG`            | —                 | `1` でコミットログを収集（既定は無効）                 |
+| `THEIA_OFFLINE_TRAIN_CMD`       | —                 | オフライン CLI が JSON を渡す先（未設定なら stdout）   |
 
 `.env.example` を参照。Cloudflare では secret を使う:
 

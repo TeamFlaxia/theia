@@ -10,11 +10,15 @@ const baseEnv = {
 };
 
 /** FallbackInference が包んでいる 1 次アダプタの設定を検査する。 */
-function ensembleOptions(deps: TheiaDeps): { sendExpert?: boolean; experts?: string[] } {
-  return (
-    (deps.inference as unknown as { primary?: { sendExpert?: boolean; experts?: string[] } })
-      .primary ?? {}
-  );
+interface EnsembleSettings {
+  sendExpert?: boolean;
+  experts?: string[];
+  maxRounds?: number;
+  firstEventTimeoutMs?: number;
+}
+
+function ensembleOptions(deps: TheiaDeps): EnsembleSettings {
+  return (deps.inference as unknown as { primary?: EnsembleSettings }).primary ?? {};
 }
 
 describe('compose configuration', () => {
@@ -114,5 +118,32 @@ describe('compose configuration', () => {
     const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE_EXPERTS: 'bad id' });
     assert.equal(deps.inference.mode, 'demo');
     assert.equal(deps.degradedReason, 'crowd_config_invalid');
+  });
+
+  it('uses the reduced defaults for the host reducer', () => {
+    const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE: '1' });
+    assert.equal(deps.degradedReason, undefined);
+    assert.equal(ensembleOptions(deps).maxRounds, 3);
+    assert.equal(ensembleOptions(deps).firstEventTimeoutMs, 30_000);
+  });
+
+  it('forwards explicit ensemble round and first-event budgets', () => {
+    const deps = createDeps({
+      ...baseEnv,
+      THEIA_ENSEMBLE: '1',
+      THEIA_ENSEMBLE_MAX_ROUNDS: '8',
+      THEIA_ENSEMBLE_FIRST_EVENT_MS: ' 4500 ',
+    });
+    assert.equal(deps.degradedReason, undefined);
+    assert.equal(ensembleOptions(deps).maxRounds, 8);
+    assert.equal(ensembleOptions(deps).firstEventTimeoutMs, 4_500);
+
+    const outOfRange = createDeps({
+      ...baseEnv,
+      THEIA_ENSEMBLE: '1',
+      THEIA_ENSEMBLE_FIRST_EVENT_MS: '0',
+    });
+    assert.equal(outOfRange.inference.mode, 'demo');
+    assert.equal(outOfRange.degradedReason, 'crowd_config_invalid');
   });
 });

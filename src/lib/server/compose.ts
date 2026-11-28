@@ -24,6 +24,7 @@ export interface TheiaEnv {
   THEIA_ENSEMBLE_EXPERTS?: string;
   THEIA_ENSEMBLE_SEND_EXPERT?: string;
   THEIA_ENSEMBLE_MAX_ROUNDS?: string;
+  THEIA_ENSEMBLE_FIRST_EVENT_MS?: string;
   THEIA_CROWD_SUBSCRIBE?: string;
   /** 1 のときだけコミットログを集める（既定は無効）。 */
   THEIA_TRAINING_LOG?: string;
@@ -136,6 +137,11 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
     const workload = env.THEIA_CROWD_WORKLOAD?.trim() || 'theia-inference';
     const timeoutMs = parseBounded(env.THEIA_CROWD_TIMEOUT_MS, 1, 3_600_000);
     const firstEventTimeoutMs = parseBounded(env.THEIA_CROWD_FIRST_EVENT_MS, 1, 3_600_000);
+    const ensembleFirstEventTimeoutMs = parseBounded(
+      env.THEIA_ENSEMBLE_FIRST_EVENT_MS,
+      1,
+      3_600_000,
+    );
     const experts = parseExperts(env.THEIA_ENSEMBLE_EXPERTS);
     const shared = { baseUrl: crowdUrl, apiKey: crowdKey, model, workload, allowedHosts: hosts };
     const ensemble = (env.THEIA_ENSEMBLE ?? '').trim().toLowerCase() === '1';
@@ -147,6 +153,7 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
           experts,
           sendExpert: (env.THEIA_ENSEMBLE_SEND_EXPERT ?? '').trim().toLowerCase() === '1',
           maxRounds: parseBounded(env.THEIA_ENSEMBLE_MAX_ROUNDS, 1, 128),
+          firstEventTimeoutMs: ensembleFirstEventTimeoutMs,
           trainingLog,
         })
       : new CrowdInference({
