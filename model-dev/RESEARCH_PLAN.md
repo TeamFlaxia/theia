@@ -34,7 +34,8 @@
 | RQ6 | 中央オーケストレータをホットパスから外すには何が必要か | 設計比較表 + 決定 | P1 |
 | RQ7 | 実統計 (confidence / latency / node id) を meta に反映するには | result スキーマ拡張 | P2 |
 | RQ8 | commit 生存という自己教師信号をどう永続化・学習に使うか | reliability store + テレメトリ + オフライン評価器 | P0（継続学習の起点） |
-| RQ9 | arXiv:2509.24372 の Evolution Strategies を LoRA expert 更新に使えるか | seed/報酬だけを交換する分散 ES の設計 | P1 |
+| RQ9 | オフタイムでcommit 実績から特化 LoRA を徐々に作るには | オフライン adapter ファクトリ（推論中は更新しない） | P1 |
+| RQ9b | arXiv:2509.24372 の Evolution Strategies を**オフライン** LoRA 更新に使えるか | ES を推論ではなく学習バッチ側で使う設計 | P2 |
 | RQ10 | Federated LoRA 系（FedWeIT / AF-FCL / UWA / FedEMA 等）の何を流用し、何が Theia と冲突するか | 比較表 + 採用決定 | P1 |
 
 > **継続学習の結論（調査済み）**: 最初に更新すべきはモデル重みではなく
@@ -88,17 +89,22 @@
 
 **詳細**: `research/03-central-bypass.md`
 
-### Phase D — 継続学習（RQ8–RQ10）
+### Phase D — オフタイム学習（RQ8–RQ10）
+
+**設計原則**: 推論パスではモデルを作らない・更新しない。学習はすべてオフタイムの別ジョブで行い、
+成果物を**新しい pin として公開 → canary → 差し替え**する。
 
 | Step | 内容 | ゲート |
 |---|---|---|
 | D1 | `tokenProbs` を node が付与（T1/T2 を実計測） | geomean/coverage の不変条件 |
 | D2 | reliability を永続化し、リクエスト間で注入／書き戻し | 再生一致（T3）が壊れないこと |
 | D3 | `RoundStats` / `CommitRecord` をログ化し Brier / ECE / churn / stalled を計測 | 学習前ベースライン固定 |
-| D4 | gate パラメータをオフライン探索（ホットパスでは更新しない） | canary で生存率が改善 |
-| D5 | ES（2509.24372）と Federated LoRA の流用可否を実験で判定 | シード再現性と LoRA→GGUF 経路が成立 |
+| D4 | **commit 実績から SFT データを生成**（オフライン） | 信頼度 ≥τ / support ≥2 / 重複除去 |
+| D5 | 特化 LoRA を**オフタイムで段階的に学習** → GGUF → 新 pin | G0–G6 + 元ドメイン回帰 |
+| D6 | canary 配置 → 本番 pin 差し替え（旧 pin 即ロールバック可） | 生存率 / churn / ECE が悪化しない |
+| D7 | ES / Federated LoRA の流用は**学習ジョブ側**で検討 | 推論パスを一切変更しない |
 
-**詳細**: `research/04-continual-learning.md`
+**詳細**: `research/04-continual-learning.md` と `research/06-offline-adapter-factory.md`
 
 ### Phase E — 受入れ判定（RQ7 + 全体）
 
