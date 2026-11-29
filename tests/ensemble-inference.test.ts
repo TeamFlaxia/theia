@@ -629,3 +629,122 @@ describe('EnsembleInference budgets', () => {
     );
   });
 });
+
+describe('EnsembleInference redirect handling', () => {
+  function captureErrors(): { logs: unknown[][]; restore: () => void } {
+    const logs: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      logs.push(args);
+    };
+    return {
+      logs,
+      restore() {
+        console.error = original;
+      },
+    };
+  }
+
+  it("uses redirect:'manual' and rejects a 302 submit as crowd_unavailable", async () => {
+    const captured = captureErrors();
+    const inits: RequestInit[] = [];
+    try {
+      const fetchImpl: FetchImpl = async (url, init) => {
+        inits.push(init ?? {});
+        if (url.endsWith('/crowd/tasks')) {
+          return new Response('', {
+            status: 302,
+            headers: { location: 'https://secret.example.com/x?key=supersecret-key' },
+          });
+        }
+        return json({ status: 'done', result: { deltas: [] } });
+      };
+      const adapter = new EnsembleInference({
+        baseUrl: 'https://crowd.example.com',
+        apiKey: 'supersecret-key',
+        fetchImpl: fetchImpl as never,
+        pollIntervalMs: 1,
+        maxRounds: 1,
+        experts: ['e0'],
+      });
+      await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+      assert.ok(inits.length > 0);
+      assert.ok(inits.every((init) => init.redirect === 'manual'));
+      assert.ok(
+        captured.logs.some(
+          (args) => args[0] === 'crowd_ensemble_submit_redirect' && args[1] === 302,
+        ),
+      );
+      const text = JSON.stringify(captured.logs);
+      assert.ok(!text.includes('supersecret-key'), 'the API key must not be logged');
+      assert.ok(!text.includes('https://'), 'Location / URL must not be logged');
+    } finally {
+      captured.restore();
+    }
+  });
+
+  it("uses redirect:'manual' and rejects a 302 poll as crowd_unavailable", async () => {
+    const captured = captureErrors();
+    const inits: RequestInit[] = [];
+    try {
+      const fetchImpl: FetchImpl = async (url, init) => {
+        inits.push(init ?? {});
+        if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_redirect' });
+        return new Response('', {
+          status: 302,
+          headers: { location: 'https://secret.example.com/x?key=supersecret-key' },
+        });
+      };
+      const adapter = new EnsembleInference({
+        baseUrl: 'https://crowd.example.com',
+        apiKey: 'supersecret-key',
+        fetchImpl: fetchImpl as never,
+        pollIntervalMs: 1,
+        maxRounds: 1,
+        experts: ['e0'],
+      });
+      await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+      assert.ok(inits.length > 1);
+      assert.ok(inits.every((init) => init.redirect === 'manual'));
+      assert.ok(
+        captured.logs.some((args) => args[0] === 'crowd_ensemble_poll_redirect' && args[1] === 302),
+      );
+      const text = JSON.stringify(captured.logs);
+      assert.ok(!text.includes('supersecret-key'), 'the API key must not be logged');
+      assert.ok(!text.includes('https://'), 'Location / URL must not be logged');
+    } finally {
+      captured.restore();
+    }
+  });
+
+  it('logs a sanitized crowd_ensemble_submit_fetch_failed on a fetch TypeError', async () => {
+    const captured = captureErrors();
+    try {
+      const fetchImpl: FetchImpl = async () => {
+        throw new TypeError(
+          "redirect mode 'error' is unsupported: https://crowd.example.com/x?key=supersecret-key",
+        );
+      };
+      const adapter = new EnsembleInference({
+        baseUrl: 'https://crowd.example.com',
+        apiKey: 'supersecret-key',
+        fetchImpl: fetchImpl as never,
+        pollIntervalMs: 1,
+        maxRounds: 1,
+        experts: ['e0'],
+      });
+      await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+      const failure = captured.logs.find(
+        (args) => args[0] === 'crowd_ensemble_submit_fetch_failed',
+      );
+      assert.ok(failure, 'the fetch failure must be logged');
+      assert.equal(failure[1], 'TypeError');
+      const message = String((failure[2] as { message?: string }).message);
+      assert.match(message, /<redacted>/);
+      assert.ok(!message.includes('supersecret-key'), 'the API key must not be logged');
+      assert.ok(!message.includes('https://'), 'URLs must not be logged');
+    } finally {
+      captured.restore();
+    }
+  });
+});

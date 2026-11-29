@@ -89,6 +89,34 @@ export function draftFromRequest(request: ChatRequest): DraftCanvas {
 const MAX_RESPONSE_BYTES = 512_000;
 const MAX_FETCH_MS = 30_000;
 
+/**
+ * ログ用のエラー詳細を安全に整える。
+ * apiKey の値と URL をマスクし、最大 160 文字に制限する。
+ */
+function safeErrorDetail(value: unknown, apiKey: string): string {
+  const raw = value instanceof Error ? value.message : typeof value === 'string' ? value : '';
+  let text = raw;
+  if (apiKey) text = text.split(apiKey).join('<redacted>');
+  text = text.replace(/https?:\/\/[^\s"'<>)\]]+/gi, '<redacted>');
+  return text.slice(0, 160);
+}
+
+/** エラー応答から code 文字列だけを安全に取り出す（最大 100 文字、失敗時は空文字）。 */
+async function safeErrorCode(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (text.length > 4096) return '';
+    const json = JSON.parse(text) as Record<string, unknown>;
+    const err = json?.error;
+    const code =
+      (err && typeof err === 'object' ? (err as Record<string, unknown>).code : undefined) ??
+      json?.code;
+    return typeof code === 'string' ? code.slice(0, 100) : '';
+  } catch {
+    return '';
+  }
+}
+
 /** deadline までの残りを fetch の timeout に変換する（最低 1ms）。 */
 function fetchBudget(deadline: number): number {
   return Math.min(MAX_FETCH_MS, Math.max(1, deadline - performance.now()));
@@ -199,19 +227,41 @@ export class EnsembleInference implements InferencePort {
   ): Promise<string> {
     const timed = withTimeout(signal, fetchBudget(deadline));
     try {
-      const response = await this.doFetch(`${this.baseUrl}/crowd/tasks`, {
-        method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify({
-          workload: this.workload,
-          payload,
-          timeoutMs: this.timeoutMs,
-          priority: 3,
-        }),
-        signal: timed.signal,
-        redirect: 'error',
-      });
-      if (!response.ok) throw new Error('crowd_submit_failed');
+      let response: Response;
+      try {
+        response = await this.doFetch(`${this.baseUrl}/crowd/tasks`, {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({
+            workload: this.workload,
+            payload,
+            timeoutMs: this.timeoutMs,
+            priority: 3,
+          }),
+          signal: timed.signal,
+          redirect: 'manual',
+        });
+      } catch (error) {
+        console.error(
+          'crowd_ensemble_submit_fetch_failed',
+          error instanceof Error ? error.name : 'unknown',
+          {
+            message: safeErrorDetail(error, this.apiKey),
+            cause: safeErrorDetail((error as { cause?: unknown } | null)?.cause, this.apiKey),
+          },
+        );
+        throw error;
+      }
+      // Cloudflare Workers の fetch は redirect:'error' に対応しないため、
+      // manual + ステータス確認で扱う。Location / URL / headers はログに残さない。
+      if (response.status >= 300 && response.status <= 399) {
+        console.error('crowd_ensemble_submit_redirect', response.status);
+        throw new Error('crowd_unavailable');
+      }
+      if (!response.ok) {
+        console.error('crowd_ensemble_submit_http', response.status, await safeErrorCode(response));
+        throw new Error('crowd_unavailable');
+      }
       const body = (await this.readJson(response, signal, deadline)) as {
         taskId?: string;
         id?: string;
@@ -236,24 +286,34 @@ export class EnsembleInference implements InferencePort {
 
       const timed = withTimeout(signal, fetchBudget(deadline));
       let task: TaskRecord | undefined;
+      let redirectStatus = 0;
       try {
         const response = await this.doFetch(
           `${this.baseUrl}/crowd/tasks/${encodeURIComponent(taskId)}`,
-          { headers: this.headers(), signal: timed.signal, redirect: 'error' },
+          { headers: this.headers(), signal: timed.signal, redirect: 'manual' },
         );
-        if (!response.ok) continue;
-        const guard = requestGuard(signal, deadline);
-        try {
-          const read = await readTextBounded(response.body, MAX_RESPONSE_BYTES, guard.promise);
-          if (!read.ok) return [];
-          task = JSON.parse(read.text) as TaskRecord;
-        } finally {
-          guard.clear();
+        if (response.status >= 300 && response.status <= 399) {
+          redirectStatus = response.status;
+        } else if (!response.ok) {
+          continue;
+        } else {
+          const guard = requestGuard(signal, deadline);
+          try {
+            const read = await readTextBounded(response.body, MAX_RESPONSE_BYTES, guard.promise);
+            if (!read.ok) return [];
+            task = JSON.parse(read.text) as TaskRecord;
+          } finally {
+            guard.clear();
+          }
         }
       } catch {
         return [];
       } finally {
         timed.clear();
+      }
+      if (redirectStatus > 0) {
+        console.error('crowd_ensemble_poll_redirect', redirectStatus);
+        throw new Error('crowd_unavailable');
       }
       // fetch が abort を無視して遅れて返っても、予算超過は fail にする。
       if (performance.now() >= deadline) throw new Error('crowd_unavailable');
