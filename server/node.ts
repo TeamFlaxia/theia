@@ -17,7 +17,7 @@ import { originFrom, sendWebResponse, toWebRequest } from './http-adapter.ts';
 const PORT = Number(process.env.PORT ?? 3100);
 const ROOT = fileURLToPath(new URL('../dist/', import.meta.url));
 // リクエストごとに deps を作る（共有すると並行リクエストの状態が混線する）。
-// 実行時の fallback は meta.notice で利用者へ伝える。
+// 実行時の Crowd 失敗は error イベントと health の reason で伝える。
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',

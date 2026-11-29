@@ -25,7 +25,8 @@
 6. **commit**: SSE token が span 順に流れ、最終テキストが期待どおりか。
 7. **決定性**: 同一 prompt を 2 回送り、canvas / commit 系列が一致するか。
 8. **可用性**: Node B を停止して `allSettled` で継続するか（空成功にならないか）。
-9. **フォールバック**: `THEIA_LORA_ADAPTERS` を外したノードだけにした場合に demo へ落ちるか。
+9. **失敗時**: `THEIA_LORA_ADAPTERS` を外したノードだけにした場合に
+   `crowd_unavailable` エラーイベントになるか（demo には落ちない）。
 
 ## 記録する指标
 
@@ -48,4 +49,4 @@
 - [ ] 2 expert の commit が 1 ラウンドで観測されたログ
 - [ ] 同一入力の 2 回再生が一致
 - [ ] 片 expert 停止でも他 expert で継続
-- [ ] 実 pin が無い構成で demo フォールバック
+- [ ] 実 pin が無い構成で `crowd_unavailable` エラー（demo 出力なし）

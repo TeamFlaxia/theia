@@ -1,7 +1,7 @@
 import { CrowdInference } from '../adapters/crowd/crowd-inference.ts';
+import { CrowdUnavailableInference } from '../adapters/crowd/crowd-unavailable.ts';
 import { EnsembleInference } from '../adapters/crowd/ensemble-inference.ts';
 import { DemoInference } from '../adapters/local/demo-inference.ts';
-import { FallbackInference } from '../adapters/local/fallback-inference.ts';
 import type { InferencePort } from '../ports/inference.ts';
 import { validateModelId } from './security.ts';
 import { createInMemoryTrainingLog, type TrainingLogPort } from './training-log.ts';
@@ -39,7 +39,7 @@ export interface TheiaDeps {
   allowedOrigin?: string;
   /** Crowd を要求したが使えない場合の固定コード（内部情報は含めない）。 */
   degradedReason?: string;
-  /** 実行時に fallback した理由（最新のリクエストが更新する）。 */
+  /** Crowd が実行時に失敗した理由（最新のリクエストが更新する）。 */
   runtimeReason?: string;
   /** THEIA_TRAINING_LOG=1 のときだけ設定される best-effort なログ sink。 */
   trainingLog?: TrainingLogPort;
@@ -113,7 +113,14 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
   };
 
   if (requestedMode !== 'crowd') return base;
-  if (!crowdUrl || !crowdKey) return { ...base, degradedReason: 'crowd_not_configured' };
+
+  // crowd が選ばれている限り demo は使わない。設定エラーは error イベントで返す。
+  const unavailable = (reason: string): TheiaDeps => ({
+    ...base,
+    inference: new CrowdUnavailableInference(),
+    degradedReason: reason,
+  });
+  if (!crowdUrl || !crowdKey) return unavailable('crowd_not_configured');
 
   try {
     const hostsRaw = env.THEIA_CROWD_ALLOWED_HOSTS;
@@ -174,12 +181,8 @@ export function createDeps(env: TheiaEnv): TheiaDeps {
           firstEventTimeoutMs,
           subscribe: (env.THEIA_CROWD_SUBSCRIBE ?? '').trim().toLowerCase() === '1',
         });
-    const result: TheiaDeps = { ...base, inference: demo };
-    result.inference = new FallbackInference(crowd, demo, (reason) => {
-      result.runtimeReason = reason;
-    });
-    return result;
+    return { ...base, inference: crowd };
   } catch {
-    return { ...base, degradedReason: 'crowd_config_invalid' };
+    return unavailable('crowd_config_invalid');
   }
 }

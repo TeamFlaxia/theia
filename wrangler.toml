@@ -10,6 +10,8 @@ pages_build_output_dir = "dist"
 [vars]
 # THEIA_INFERENCE_MODE is set as a Pages secret by the CD workflow; declaring
 # it here too would collide with the secret binding name.
+# `crowd` never falls back to the demo engine: failures produce an error SSE
+# event and degraded/reason on /api/health. `demo` is opt-in only.
 # THEIA_MODEL is intentionally unset: the demo/UI default (theia-demo-2b) lives
 # in compose.ts, while Crowd calls use CrowdInference's qwen-dlm-4b default.
 
@@ -24,6 +26,7 @@ pages_build_output_dir = "dist"
 # THEIA_CROWD_POLL_MS = "25"
 # THEIA_CROWD_MAX_POLL_MS = "600"
 # THEIA_CROWD_TIMEOUT_MS = "600000"
+# First-event budget (ms); exceeding it yields an error event, never demo tokens.
 # THEIA_CROWD_FIRST_EVENT_MS = "300000"
 # THEIA_ENSEMBLE = "1"
 # Expert IDs: SDK format (lowercase alphanumeric and hyphens, up to 51 chars).

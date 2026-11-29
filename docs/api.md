@@ -17,7 +17,7 @@ handler で、Cloudflare Pages Functions / Node / Vite dev から同じ関数を
 }
 ```
 
-Crowd を要求したが使えない場合（`handler.ts:169-183`）:
+Crowd を要求したが使えない場合（`handler.ts`）:
 
 ```json
 {
@@ -25,19 +25,23 @@ Crowd を要求したが使えない場合（`handler.ts:169-183`）:
   "service": "theia",
   "version": "0.1.0-alpha.2",
   "mode": "crowd",
-  "inference": "demo",
+  "inference": "crowd",
   "degraded": true,
   "reason": "crowd_not_configured",
-  "model": "theia-demo-2b"
+  "model": "qwen-dlm-4b"
 }
 ```
 
 - `mode` — 設定上どちらを狙っているか（`demo` / `crowd`）。
-- `inference` — 実際に使われているアダプタ（fallback 時は `demo`）。
-- `degraded` — `mode` が `crowd` なのに `inference` が `demo` の場合に `true`。
+- `inference` — 選択されたアダプタ。`crowd` モードでは demo に切り替わらず、
+  設定エラー時も `crowd`（`CrowdUnavailableInference`）のまま。
+- `degraded` — `mode` が `crowd` で、設定エラーまたは直近の Crowd 失敗がある場合に `true`。
 - `reason` — degradation の固定コード（例: `crowd_not_configured` /
-  `crowd_config_invalid` / 実行時の fallback 理由）。値がない場合は JSON から
+  `crowd_config_invalid` / 実行時の `crowd_unavailable`）。値がない場合は JSON から
   省略されます。内部情報は含みません。
+
+`demo` は `THEIA_INFERENCE_MODE=demo` のときだけ使われます。Crowd を選んだ
+リクエストが demo のトークンや `meta.notice` に置き換わることはありません。
 
 この alpha は内部テスト用です。認証 / レート制限はなく、本番向けの
 observability もありません。`GET /api/health` は匿名で到達可能なので、
@@ -140,5 +144,6 @@ Authorization: Bearer {CROWD_API_KEY}
 フィールドで、SDK 0.8.0 以降は返らない。UI の `SwarmMeta` は
 `buildSwarmMeta` のフォールバックを使う。
 
-`theia-inference` が利用できない場合（Crowd 未設定・5xx・タイムアウト）は
-`FallbackInference` が demo に切り替える（`meta.notice` に理由を明示）。
+`theia-inference` が利用できない場合（Crowd 未設定・設定不正・5xx・タイムアウト）は
+demo に切り替えず、`{"type":"error","message":"crowd_unavailable"}` イベントを
+返します。`/api/health` の `degraded` / `reason` にも反映されます。

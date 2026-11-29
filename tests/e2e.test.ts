@@ -69,7 +69,7 @@ describe('E2E: HTTP -> Crowd adapter -> SSE', () => {
     }
   });
 
-  it('falls back to demo end-to-end and reports degradation', async () => {
+  it('reports a sanitized error instead of demo when Crowd fails', async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () =>
       new Response('secret upstream detail', { status: 500 })) as typeof fetch;
@@ -82,15 +82,13 @@ describe('E2E: HTTP -> Crowd adapter -> SSE', () => {
       });
       const response = await handleApi(chat(), deps);
       const events = parseSse(await response.text());
-      assert.equal(events[0].type, 'meta');
-      if (events[0].type === 'meta') {
-        assert.equal(events[0].meta.engine, 'demo');
-        assert.match(events[0].meta.notice ?? '', /crowd_unavailable/);
-        assert.ok(!JSON.stringify(events).includes('secret upstream detail'));
-      }
-      assert.equal(deps.inference.mode, 'demo');
+      assert.deepEqual(events, [{ type: 'error', message: 'crowd_unavailable' }]);
+      assert.ok(!JSON.stringify(events).includes('secret upstream detail'));
+      assert.equal(deps.inference.mode, 'crowd');
       const health = await handleApi(new Request('http://localhost/api/health'), deps);
-      assert.equal(((await health.json()) as Record<string, unknown>).degraded, true);
+      const body = (await health.json()) as Record<string, unknown>;
+      assert.equal(body.degraded, true);
+      assert.equal(body.reason, 'crowd_unavailable');
     } finally {
       globalThis.fetch = originalFetch;
     }

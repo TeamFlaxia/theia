@@ -15,8 +15,9 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
   `qwen3-dllm` / Q4_0、`model-dev/model.json` のピン）。
 - **既定は demo engine**: UI・ストリーミングを動かすデモ生成が既定で、
   起動時に base の実推論は行いません。Crowd は
-  `THEIA_INFERENCE_MODE=crowd` の opt-in で、接続できない場合は demo に
-  フォールバックし、`meta.notice` と `/api/health` の `reason` に理由を出します。
+  `THEIA_INFERENCE_MODE=crowd` の opt-in で、**demo への自動切り替えはありません**。
+  接続できない場合は `error` SSE イベント（`crowd_unavailable`）と
+  `/api/health` の `degraded` / `reason` に理由を出します。
 - **Delta Canvas / LoRA expert も opt-in**: host reducer は `THEIA_ENSEMBLE=1`、
   expert の payload 送信は `THEIA_ENSEMBLE_SEND_EXPERT=1` で有効化します。
   LoRA adapter は**内部テスト用の成果物**であり、Crowd 側の T5（adapter pin と
@@ -161,8 +162,9 @@ npx wrangler pages secret put CROWD_API_KEY --project-name theia
 }
 ```
 
-`degraded` は Crowd を要求したが demo に fallback した場合に `true` になり、
-そのときだけ `reason`（例: `crowd_not_configured`）が付きます。
+`degraded` は Crowd を要求したが設定エラーまたは実行時エラーがあった場合に `true`
+になり、そのときだけ `reason`（例: `crowd_not_configured` / `crowd_unavailable`）が
+付きます。`crowd` を選んだリクエストが demo に置き換わることはありません。
 
 ### `POST /api/chat`
 
@@ -193,7 +195,7 @@ src/lib/server/compose.ts   環境変数 → アダプタ合成
           │
    ┌──────┴────────┐
    ▼               ▼
-CrowdInference   DemoInference / FallbackInference
+CrowdInference   DemoInference（明示選択時のみ）
    │               │
    └──────┬────────┘
           ▼
@@ -202,7 +204,7 @@ src/lib/core/               canvas / delta / confidence / convergence / ensemble
 
 - `src/lib/core/` — プラットフォーム非依存。Delta Canvas・マージ数学・デモ生成。
 - `src/lib/ports/` — `InferencePort` などの境界。
-- `src/lib/adapters/` — Crowd / demo / fallback。fetch だけを使う。
+- `src/lib/adapters/` — Crowd / demo / Crowd 不可時の error。fetch だけを使う。
 - `src/lib/server/` — portable handler と composition root。
 - `src/lib/chat/` — クライアント状態・SSE パーサ・会話ストア。
 - `src/lib/components/` — UI。

@@ -16,7 +16,7 @@ export interface CrowdInferenceOptions {
   pollIntervalMs?: number;
   maxPollIntervalMs?: number;
   timeoutMs?: number;
-  /** 最初のイベント（=Crowd 応答）までの予算。超えたら demo にフォールバックする。 */
+  /** 最初のイベント（=Crowd 応答）までの予算。超えたら error イベントで失敗する。 */
   firstEventTimeoutMs?: number;
   /** subscribeToken が返ったら WS で progress token を受け取る（ポーリング削減）。 */
   subscribe?: boolean;
@@ -37,7 +37,7 @@ const MAX_RESPONSE_BYTES = 128_000;
 
 /**
  * first-event 予算の既定値。Crowd はキュー待ち + モデルロードで最初の応答まで
- * 数十秒かかるため、env 未設定時に短い既定値で demo にフォールバックしない。
+ * 数十秒かかるため、env 未設定時に短い既定値で即座に error にしない。
  * CD の THEIA_CROWD_FIRST_EVENT_MS (300000) と同じ値を使う。
  */
 export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 300_000;

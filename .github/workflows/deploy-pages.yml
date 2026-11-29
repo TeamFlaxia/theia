@@ -84,7 +84,7 @@ jobs:
           printf '%s' 'crowd' | npx wrangler pages secret put THEIA_INFERENCE_MODE --project-name theia
           printf '%s' 'crowd.flaxia.app' | npx wrangler pages secret put THEIA_CROWD_ALLOWED_HOSTS --project-name theia
           # Crowd tasks can wait ~20s+ in the queue, then load the model before
-          # the first inference token; allow that headroom before the demo fallback.
+          # the first inference token; allow that headroom before surfacing a Crowd error.
           # Keep the overall budget above the Crowd task timeout for real inference.
           printf '%s' '300000' | npx wrangler pages secret put THEIA_CROWD_FIRST_EVENT_MS --project-name theia
           printf '%s' '600000' | npx wrangler pages secret put THEIA_CROWD_TIMEOUT_MS --project-name theia

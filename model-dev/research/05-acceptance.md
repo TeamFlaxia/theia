@@ -8,7 +8,7 @@
 - [ ] 2 ノード以上で 2 expert の delta が同じ canvas version に集まり commit する（E2E ログ）
 - [ ] 同一入力の 2 回再生が一致（T3）
 - [ ] 片 expert 停止でも他 expert で継続（allSettled）
-- [ ] 全失敗時に demo へフォールバックし、health が degraded を反映
+- [ ] 全失敗時に `crowd_unavailable` エラーを返し（demo 出力なし）、health が degraded を反映
 - [x] `G0` の SHA 実ファイル照合が通る（base 342,059,424 bytes / LoRA 3 件、
   HF 実ダウンロードで検証済み。その他の C/T/G ゲートは未計測）
 - [ ] C1–C7 / T1–T6 / G1–G6 が実モデルで通る（定義だけでない）

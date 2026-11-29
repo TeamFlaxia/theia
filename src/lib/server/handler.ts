@@ -92,6 +92,10 @@ async function handleChat(request: Request, deps: TheiaDeps): Promise<Response> 
           event.type === 'error'
             ? { type: 'error', message: sanitizeError({ code: event.message }) }
             : event;
+        if (deps.requestedMode === 'crowd') {
+          if (safe.type === 'error') deps.runtimeReason = safe.message;
+          else if (safe.type === 'meta') deps.runtimeReason = undefined;
+        }
         try {
           controller.enqueue(encoder.encode(sse(safe)));
         } catch {
@@ -175,7 +179,11 @@ export async function handleApi(request: Request, deps: TheiaDeps): Promise<Resp
         version: deps.version,
         mode: deps.requestedMode,
         inference: deps.inference.mode,
-        degraded: deps.requestedMode === 'crowd' && deps.inference.mode !== 'crowd',
+        degraded:
+          deps.requestedMode === 'crowd' &&
+          (deps.inference.mode !== 'crowd' ||
+            deps.degradedReason !== undefined ||
+            deps.runtimeReason !== undefined),
         reason: deps.degradedReason ?? deps.runtimeReason,
         model: deps.inference.model,
       },

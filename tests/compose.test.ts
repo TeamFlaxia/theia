@@ -9,7 +9,7 @@ const baseEnv = {
   THEIA_DEMO_DELAY_MS: '0',
 };
 
-/** FallbackInference が包んでいる 1 次アダプタの設定を検査する。 */
+/** 合成された Crowd アダプタの設定を検査する。 */
 interface EnsembleSettings {
   sendExpert?: boolean;
   experts?: string[];
@@ -18,7 +18,7 @@ interface EnsembleSettings {
 }
 
 function ensembleOptions(deps: TheiaDeps): EnsembleSettings {
-  return (deps.inference as unknown as { primary?: EnsembleSettings }).primary ?? {};
+  return deps.inference as unknown as EnsembleSettings;
 }
 
 describe('compose configuration', () => {
@@ -29,7 +29,7 @@ describe('compose configuration', () => {
 
   it('fails closed when an explicit host allowlist is empty', () => {
     const deps = createDeps({ ...baseEnv, THEIA_CROWD_ALLOWED_HOSTS: ',' });
-    assert.equal(deps.inference.mode, 'demo');
+    assert.equal(deps.inference.mode, 'crowd');
     assert.equal(deps.requestedMode, 'crowd');
     assert.match(deps.degradedReason ?? '', /crowd_config_invalid/);
   });
@@ -52,7 +52,7 @@ describe('compose configuration', () => {
 
   it('reports a stable reason when the URL is invalid', () => {
     const deps = createDeps({ ...baseEnv, CROWD_ORCHESTRATOR_URL: 'http://crowd.example.com' });
-    assert.equal(deps.inference.mode, 'demo');
+    assert.equal(deps.inference.mode, 'crowd');
     assert.equal(deps.degradedReason, 'crowd_config_invalid');
   });
 
@@ -69,7 +69,7 @@ describe('compose configuration', () => {
 
   it('rejects out-of-range numeric settings instead of silently clamping', () => {
     const deps = createDeps({ ...baseEnv, THEIA_CROWD_REPLICAS: '100' });
-    assert.equal(deps.inference.mode, 'demo');
+    assert.equal(deps.inference.mode, 'crowd');
     assert.equal(deps.degradedReason, 'crowd_config_invalid');
   });
 
@@ -98,7 +98,7 @@ describe('compose configuration', () => {
     assert.deepEqual(ensembleOptions(deps).experts, ['code-math', longId]);
   });
 
-  it('degrades to demo when an expert id is outside the SDK format', () => {
+  it('fails closed when an expert id is outside the SDK format', () => {
     for (const experts of [
       'Code',
       'bad id',
@@ -110,14 +110,14 @@ describe('compose configuration', () => {
       ',,,',
     ]) {
       const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE: '1', THEIA_ENSEMBLE_EXPERTS: experts });
-      assert.equal(deps.inference.mode, 'demo', experts);
+      assert.equal(deps.inference.mode, 'crowd', experts);
       assert.equal(deps.degradedReason, 'crowd_config_invalid', experts);
     }
   });
 
   it('validates expert ids even when the ensemble is not enabled', () => {
     const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE_EXPERTS: 'bad id' });
-    assert.equal(deps.inference.mode, 'demo');
+    assert.equal(deps.inference.mode, 'crowd');
     assert.equal(deps.degradedReason, 'crowd_config_invalid');
   });
 
@@ -144,7 +144,7 @@ describe('compose configuration', () => {
       THEIA_ENSEMBLE: '1',
       THEIA_ENSEMBLE_FIRST_EVENT_MS: '0',
     });
-    assert.equal(outOfRange.inference.mode, 'demo');
+    assert.equal(outOfRange.inference.mode, 'crowd');
     assert.equal(outOfRange.degradedReason, 'crowd_config_invalid');
   });
 });
