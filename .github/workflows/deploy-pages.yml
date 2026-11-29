@@ -2,8 +2,8 @@ name: Deploy Theia Alpha to Cloudflare Pages
 
 # Alpha CD: deploy a verified tag to the `alpha` preview branch of the Pages
 # project. The production branch (main) is deliberately not overwritten here.
-# Requires repository secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN
-# (a token with Account > Cloudflare Pages > Edit).
+# Requires the repository variable CLOUDFLARE_ACCOUNT_ID and the repository
+# secret CLOUDFLARE_API_TOKEN (a token with Account > Cloudflare Pages > Edit).
 
 on:
   push:
@@ -25,11 +25,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22.17"
+          node-version: '22'
           cache: npm
 
       - name: Verify tag matches package version
@@ -48,7 +48,7 @@ jobs:
 
       # Keep the same cross-repo Rust CLI E2E assertion as ci.yml / release.yml.
       - name: Checkout friedflaxia for the cross-repo E2E
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: TeamFlaxia/friedflaxia
           ref: main
@@ -72,7 +72,7 @@ jobs:
       - name: Configure Crowd engine on Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CROWD_API_KEY: ${{ secrets.CROWD_API_KEY }}
         run: |
           if [ -z "$CROWD_API_KEY" ]; then
@@ -106,7 +106,7 @@ jobs:
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
           command: pages deploy dist --project-name=theia --branch=${{ inputs.branch || 'alpha' }}
 

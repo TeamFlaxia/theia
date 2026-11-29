@@ -9,10 +9,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22.17"
+          node-version: '22'
           cache: npm
       - run: npm ci
       - run: npm run lint
@@ -21,7 +21,7 @@ jobs:
       # 爆風半径を避けて friedflaxia を checkout する（Rust 側 markdown の整形差分で
       # lint が落ちないようにするため）。
       - name: Checkout friedflaxia for cross-repo E2E
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: TeamFlaxia/friedflaxia
           # crowd が vendor する WASM と一致する commit に pin する（manifest.json の

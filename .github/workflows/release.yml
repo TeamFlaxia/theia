@@ -16,10 +16,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: '22'
           cache: npm
 
       - name: Verify tag matches package.json version
@@ -56,7 +56,7 @@ jobs:
       # Checkout comes after lint to avoid Rust-side markdown formatting
       # diffs breaking `biome check .` (same reason as ci.yml).
       - name: Checkout friedflaxia for cross-repo E2E
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: TeamFlaxia/friedflaxia
           ref: main
