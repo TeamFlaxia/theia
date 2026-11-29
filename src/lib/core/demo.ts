@@ -57,8 +57,6 @@ function pickVariant(prompt: string): DemoVariant {
         '3. confidence と鮮度で重み付けして分布をマージする',
         '4. Self-Repulsion で path の重複を抑え、coverage を上げる',
         '5. 確定したトークンを次の step の canvas に反映する',
-        '',
-        '右側の Swarm パネルに、参加ノード・step 進捗・マージ規則が表示されます。',
       ],
     };
   }
