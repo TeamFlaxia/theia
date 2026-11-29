@@ -60,6 +60,14 @@ export interface SwarmMeta {
     strength: number;
     steps: MergeStep[];
   };
+  /** Host reducer の直近ラウンド統計（ensemble のみ）。 */
+  stats?: {
+    received: number;
+    applied: number;
+    committed: number;
+    agreement: number;
+    usedRounds: number;
+  };
   /** 実エンジンに未接続であることの明示など。 */
   notice?: string;
 }

@@ -69,6 +69,134 @@ export function staleWeight(ageSteps = 0, decay = DEFAULT_DECAY): number {
   return Math.min(Math.max(decay, 0), 1) ** age;
 }
 
+/** One expert's per-position block proposal, aligned by token index. */
+export interface TokenBlockProposal {
+  expert: string;
+  /** Decoded token for each position; a shorter block simply ends early. */
+  tokens: readonly string[];
+  /** Probability of the token at the same position. */
+  probabilities: readonly number[];
+  confidence: number;
+  /** Beta posterior mean for this expert (0..1). */
+  reliability: number;
+  /** Rounds between the proposal and the canvas snapshot. */
+  ageSteps: number;
+}
+
+export interface TokenBlockMergeConfig {
+  /** Per-round decay applied to a stale expert. */
+  decay?: number;
+  /** Self-Repulsion count penalty in probability space. */
+  repulsion?: number;
+}
+
+export interface MergedTokenBlock {
+  tokens: string[];
+  probabilities: number[];
+  /** Geometric mean of the selected token probabilities. */
+  confidence: number;
+  /** Distinct experts whose token survived at least one position. */
+  contributors: string[];
+}
+
+const DEFAULT_REPULSION = 0.01;
+
+/**
+ * Merge per-position token distributions with `confidence × reliability × decay^age`
+ * weights. A Self-Repulsion count penalty discourages a token that every expert
+ * proposed, so correlated experts cannot silently multiply their evidence.
+ *
+ * Ties are broken by code-unit order, which makes the merge independent of the
+ * order in which expert tasks happened to finish.
+ */
+export function mergeTokenBlock(
+  proposals: readonly TokenBlockProposal[],
+  config: TokenBlockMergeConfig = {},
+): MergedTokenBlock {
+  const empty: MergedTokenBlock = {
+    tokens: [],
+    probabilities: [],
+    confidence: 0,
+    contributors: [],
+  };
+  if (proposals.length === 0) return empty;
+
+  const decay = clampValue(config.decay ?? DEFAULT_DECAY, 0, 1);
+  const repulsion = Math.max(0, config.repulsion ?? DEFAULT_REPULSION);
+  const ordered = [...proposals].sort((a, b) =>
+    a.expert < b.expert ? -1 : a.expert > b.expert ? 1 : 0,
+  );
+  const weights = ordered.map((proposal) => {
+    const confidence = clampValue(proposal.confidence, 0, 1);
+    const reliability = clampValue(proposal.reliability, 0, 1);
+    return confidence * reliability * staleWeight(proposal.ageSteps, decay);
+  });
+  const positions = Math.max(
+    0,
+    ...ordered.map((proposal) => Math.min(proposal.tokens.length, proposal.probabilities.length)),
+  );
+
+  const tokens: string[] = [];
+  const probabilities: number[] = [];
+  const contributors = new Set<string>();
+  for (let position = 0; position < positions; position += 1) {
+    const scores = new Map<string, { score: number; count: number }>();
+    let weightSum = 0;
+    for (let index = 0; index < ordered.length; index += 1) {
+      const proposal = ordered[index];
+      const weight = weights[index];
+      if (weight <= 0 || position >= proposal.tokens.length) continue;
+      const token = proposal.tokens[position];
+      if (!token) continue;
+      const probability = clampValue(proposal.probabilities[position], 0, 1);
+      weightSum += weight;
+      const entry = scores.get(token) ?? { score: 0, count: 0 };
+      entry.score += weight * probability;
+      entry.count += 1;
+      scores.set(token, entry);
+    }
+    if (weightSum <= 0 || scores.size === 0) continue;
+
+    let best: string | null = null;
+    let bestScore = Number.NEGATIVE_INFINITY;
+    for (const [token, entry] of scores) {
+      // count is the number of experts that chose this token at this position.
+      const score =
+        entry.score / weightSum - (repulsion * entry.count) / Math.max(scores.size - 1, 1);
+      if (score > bestScore || (score === bestScore && (best === null || token < best))) {
+        best = token;
+        bestScore = score;
+      }
+    }
+    if (best === null) continue;
+    const selected = scores.get(best)!;
+    tokens.push(best);
+    probabilities.push(clampValue(selected.score / weightSum, 0, 1));
+    for (let index = 0; index < ordered.length; index += 1) {
+      const proposal = ordered[index];
+      if (weights[index] > 0 && proposal.tokens[position] === best) {
+        contributors.add(proposal.expert);
+      }
+    }
+  }
+
+  if (tokens.length === 0) return empty;
+  const logSum = probabilities.reduce(
+    (sum, probability) => sum + Math.log(Math.max(probability, EPS)),
+    0,
+  );
+  return {
+    tokens,
+    probabilities,
+    confidence: Math.exp(logSum / probabilities.length),
+    contributors: [...contributors].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  };
+}
+
+function clampValue(value: number, min: number, max: number): number {
+  return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : min;
+}
+
 function argmax(logits: TokenLogits): string | null {
   let best: string | null = null;
   let bestValue = Number.NEGATIVE_INFINITY;

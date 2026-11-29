@@ -128,11 +128,11 @@ npm run serve:node   # http://localhost:3100 （dist + /api を同一プロセ�
 | `THEIA_CROWD_POLL_MS`           | `25`              | 初回ポーリング間隔                                     |
 | `THEIA_CROWD_MAX_POLL_MS`       | `600`             | ポーリング間隔の上限                                   |
 | `THEIA_CROWD_TIMEOUT_MS`        | `120000`          | end-to-end 期限                                        |
-| `THEIA_CROWD_FIRST_EVENT_MS`    | `8000`            | 最初の Crowd 応答までの予算（超過で demo へ）          |
+| `THEIA_CROWD_FIRST_EVENT_MS`    | `300000`          | 最初の Crowd 応答までの予算（超過で fail）             |
 | `THEIA_ENSEMBLE`                | —                 | `1` で Delta Canvas の host reducer を有効化           |
-| `THEIA_ENSEMBLE_EXPERTS`        | `base`            | fan-out する expert ID（カンマ区切り、SDK 形式のみ）   |
+| `THEIA_ENSEMBLE_EXPERTS`        | `e0..e7`          | fan-out する expert ID（カンマ区切り、SDK 形式のみ）   |
 | `THEIA_ENSEMBLE_SEND_EXPERT`    | —                 | `1` で payload に `expert` を送信（T5 以降）           |
-| `THEIA_ENSEMBLE_MAX_ROUNDS`     | `3`               | denoise ラウンド上限                                   |
+| `THEIA_ENSEMBLE_MAX_ROUNDS`     | `64`              | denoise ラウンド上限（収束で早期停止）                 |
 | `THEIA_ENSEMBLE_FIRST_EVENT_MS` | `30000`           | ラウンド内の最初の Crowd 応答までの予算（超過で fail） |
 | `THEIA_CROWD_SUBSCRIBE`         | —                 | `1` で WS subscribe によるトークン受信を有効化         |
 | `THEIA_TRAINING_LOG`            | —                 | `1` でコミットログを収集（既定は無効）                 |

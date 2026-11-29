@@ -1,4 +1,4 @@
-import { snapshot } from '../../core/canvas.ts';
+import { MAX_WIRE_CANVAS_CHARS, snapshot } from '../../core/canvas.ts';
 import { chunkText } from '../../core/demo.ts';
 import {
   createEnsemble,
@@ -19,8 +19,19 @@ export interface DraftCanvas {
   spans: TheiaSpan[];
 }
 
-/** fan-out を抑える既定のラウンド数。明示指定は常に尊重する。 */
-export const DEFAULT_MAX_ROUNDS = 3;
+/** 1 ブロックのトークン数。expert は position ごとに 32 確率を返す（SPEC T1）。 */
+export const BLOCK_TOKENS = 32;
+/** fan-out の既定ラウンド数。収束したら早期停止する。明示指定は常に尊重する。 */
+export const DEFAULT_MAX_ROUNDS = 64;
+/** 1 forward で 1 位置だけを denoise する。 */
+export const DEFAULT_STEPS = 1;
+/** fan-out する expert 数（THEIA_ENSEMBLE_EXPERTS 未指定時の既定）。 */
+export const DEFAULT_EXPERTS: readonly string[] = Array.from(
+  { length: 8 },
+  (_unused, index) => `e${index}`,
+);
+/** 1 ラウンドで各 expert へ渡す top-K。 */
+export const TOP_K = 8;
 /** ラウンド内で最初の Crowd 応答を待つ既定予算（end-to-end 期限を上限とする）。 */
 export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 30_000;
 
@@ -54,8 +65,11 @@ interface TaskRecord {
   result?: unknown;
 }
 
-/** リクエストから canvas を作る。末尾のスロットを expert が埋める。 */
-function draftFromRequest(request: ChatRequest): DraftCanvas {
+/**
+ * リクエストから 1 つの 32 トークン open span を持つ canvas を作る。
+ * version / round は createEnsemble と host の snapshot がスタンプする。
+ */
+export function draftFromRequest(request: ChatRequest): DraftCanvas {
   let prompt = '';
   for (let index = request.messages.length - 1; index >= 0; index -= 1) {
     if (request.messages[index].role === 'user') {
@@ -64,16 +78,13 @@ function draftFromRequest(request: ChatRequest): DraftCanvas {
     }
   }
   prompt = prompt.replace(/\s+/g, ' ').slice(0, 500) || 'Theia';
-  const prefix = `${prompt} ::`;
-  const slots = ['____', '____', '____'];
-  const text = `${prefix} ${slots.join(' ')}`;
-  let cursor = prefix.length + 1;
-  const spans = slots.map((slot, index) => {
-    const span = { id: `s${index + 1}`, start: cursor, end: cursor + slot.length };
-    cursor += slot.length + 1;
-    return span;
-  });
-  return { text, spans };
+  const prefix = `${prompt} :: `;
+  const block = '_'.repeat(BLOCK_TOKENS);
+  const text = `${prefix}${block}`;
+  return {
+    text,
+    spans: [{ id: 's1', start: prefix.length, end: prefix.length + BLOCK_TOKENS }],
+  };
 }
 const MAX_RESPONSE_BYTES = 512_000;
 const MAX_FETCH_MS = 30_000;
@@ -135,13 +146,14 @@ export class EnsembleInference implements InferencePort {
     this.apiKey = options.apiKey;
     this.model = options.model ?? 'qwen-dlm-4b';
     this.workload = options.workload ?? 'theia-inference';
-    this.experts = options.experts && options.experts.length > 0 ? options.experts : ['base'];
+    this.experts =
+      options.experts && options.experts.length > 0 ? [...options.experts] : [...DEFAULT_EXPERTS];
     this.sendExpert = options.sendExpert ?? false;
-    if (options.draft && options.draft.text.length > 16_000)
+    if (options.draft && options.draft.text.length > MAX_WIRE_CANVAS_CHARS)
       throw new Error('draft_canvas_too_large');
     this.draft = options.draft;
     this.maxRounds = positiveOr(options.maxRounds, DEFAULT_MAX_ROUNDS);
-    this.steps = positiveOr(options.steps, 8);
+    this.steps = positiveOr(options.steps, DEFAULT_STEPS);
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
     this.firstEventTimeoutMs = Math.min(
@@ -290,6 +302,13 @@ export class EnsembleInference implements InferencePort {
           },
         ],
       },
+      stats: {
+        received: stats.received,
+        applied: stats.applied,
+        committed: stats.commits,
+        agreement: stats.agreement,
+        usedRounds: round,
+      },
     };
   }
 
@@ -303,6 +322,8 @@ export class EnsembleInference implements InferencePort {
       config: this.config,
     });
     let totalTokens = 0;
+    // 実 forward 数（request.maxSteps のエコーではない）。
+    let totalForwards = 0;
 
     for (let round = 1; round <= this.maxRounds; round += 1) {
       if (signal.aborted) return;
@@ -323,6 +344,7 @@ export class EnsembleInference implements InferencePort {
               ...(this.sendExpert ? { expert } : {}),
               round,
               steps: this.steps,
+              topK: TOP_K,
             },
             signal,
             roundDeadline,
@@ -335,35 +357,40 @@ export class EnsembleInference implements InferencePort {
         entry.status === 'fulfilled' ? [{ id: entry.value, expert: this.experts[index] }] : [],
       );
       if (dispatched.length === 0) throw new Error('crowd_unavailable');
+      totalForwards += dispatched.length;
 
       // 各タスクの delta をそのタスクの expert に束縛し、なりすましを除く。
       const batches = await Promise.all(
         dispatched.map(async ({ id, expert }) => {
           const deltas = await this.poll(id, signal, roundDeadline);
-          if (!this.sendExpert) return deltas;
-          return deltas.filter(
-            (delta) =>
-              !!delta &&
-              typeof delta === 'object' &&
-              !Array.isArray(delta) &&
-              (delta as Record<string, unknown>).expert === expert,
-          );
+          // payload に expert を載せない場合も host が task の id をスタンプし、
+          // 8 task が別々の expert としてマージに参加できるようにする。
+          return this.sendExpert
+            ? deltas.filter((delta) => isRecord(delta) && delta.expert === expert)
+            : deltas.map((delta) => (isRecord(delta) ? { ...delta, expert } : delta));
         }),
       );
       if (signal.aborted) return;
+      const bound = batches.flat();
 
-      const result = reduceRound(state, batches.flat(), {
+      const result = reduceRound(state, bound, {
         round,
         expectedRound: round,
         expectedBaseVersion: snap.version,
-        allowedExperts: this.sendExpert ? dispatched.map((entry) => entry.expert) : undefined,
+        allowedExperts: dispatched.map((entry) => entry.expert),
+        // SPEC T1: node は 32 位置分の tokenProbs を返さなければならない。
+        expectedTokenCount: BLOCK_TOKENS,
+        merge: {},
         config: this.config,
       });
       if (
         batches.every((batch) => batch.length === 0) ||
-        (result.stats.received === 0 && result.stats.commits === 0)
+        result.stats.received === 0 ||
+        (result.stats.rejectedInvalid > 0 &&
+          result.stats.applied === 0 &&
+          result.stats.commits === 0)
       ) {
-        // 全 expert が何も返さない場合は成功として振る舞わず、demo へ退避させる。
+        // 有効な証拠が 1 つもなければ、空の成功や demo 退避ではなく失敗にする。
         throw new Error('crowd_unavailable');
       }
       state = result.state;
@@ -374,7 +401,7 @@ export class EnsembleInference implements InferencePort {
             commits: result.commits,
             stats: result.stats,
             canvas: snap,
-            deltas: batches.flat(),
+            deltas: bound,
             latencyMs: performance.now() - roundStartedAt,
             timestamp: Date.now(),
             conversationId: request.conversationId,
@@ -399,15 +426,23 @@ export class EnsembleInference implements InferencePort {
         for (const chunk of chunkText(commit.text)) {
           if (signal.aborted) return;
           yield { type: 'token', token: chunk };
-          totalTokens += 1;
         }
+        // SSE チャンク数ではなく、コミットされた実トークン数を報告する。
+        totalTokens += Array.from(commit.text).length;
       }
-      if (result.stats.stopped) break;
+      // 全 expert が同じ token を選んだ（agreement=1）時も、それ以上回す意味はない。
+      if (result.stats.stopped || (result.stats.openSpans === 0 && result.stats.agreement >= 1)) {
+        break;
+      }
     }
 
     if (signal.aborted) return;
-    yield { type: 'done', usage: { steps: state.round, tokens: totalTokens } };
+    yield { type: 'done', usage: { steps: totalForwards, tokens: totalTokens } };
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

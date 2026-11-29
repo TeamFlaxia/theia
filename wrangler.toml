@@ -30,8 +30,9 @@ pages_build_output_dir = "dist"
 # THEIA_CROWD_FIRST_EVENT_MS = "300000"
 # THEIA_ENSEMBLE = "1"
 # Expert IDs: SDK format (lowercase alphanumeric and hyphens, up to 51 chars).
-# THEIA_ENSEMBLE_EXPERTS = "code,math"
-# THEIA_ENSEMBLE_MAX_ROUNDS = "3"
+# Default: e0..e7 (8-way ensemble over one 32-token block).
+# THEIA_ENSEMBLE_EXPERTS = "e0,e1,e2,e3,e4,e5,e6,e7"
+# THEIA_ENSEMBLE_MAX_ROUNDS = "64"
 # Per-round budget until the first Crowd response for the host reducer (ms).
 # THEIA_ENSEMBLE_FIRST_EVENT_MS = "30000"
 # LoRA experts (T5+ only). Off by default: no `expert` in the payload.

@@ -1,13 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EnsembleInference } from '../src/lib/adapters/crowd/ensemble-inference.ts';
+import {
+  BLOCK_TOKENS,
+  DEFAULT_EXPERTS,
+  DEFAULT_MAX_ROUNDS,
+  draftFromRequest,
+  EnsembleInference,
+  TOP_K,
+} from '../src/lib/adapters/crowd/ensemble-inference.ts';
 import type { StreamEvent } from '../src/lib/core/types.ts';
 
 type FetchImpl = (input: string, init?: RequestInit) => Promise<Response>;
+type Payload = Record<string, any>;
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200 });
 }
+
+const PROBS = Array.from({ length: BLOCK_TOKENS }, () => 0.9);
+/** 32 トークンのブロックを表す確定済みテキスト。 */
+const CROWD = 'Crowd'.padEnd(BLOCK_TOKENS, '_');
+const OTHER = 'Other'.padEnd(BLOCK_TOKENS, '_');
 
 function delta(
   id: string,
@@ -16,42 +29,47 @@ function delta(
   round: number,
   span: [number, number],
   text: string,
+  tokenProbs: number[] = PROBS,
 ): unknown {
   return {
     id,
     expert,
     baseVersion,
     round,
-    ops: [{ kind: 'replace', span, text }],
+    ops: [{ kind: 'replace', span, text, tokenProbs }],
     confidence: 0.9,
-    tokenProbs: [0.9],
   };
 }
 
 async function collect(
   adapter: EnsembleInference,
+  request = { messages: [{ role: 'user' as const, content: 'hi' }] },
   signal: AbortSignal = new AbortController().signal,
 ): Promise<StreamEvent[]> {
   const events: StreamEvent[] = [];
-  for await (const event of adapter.stream(
-    { messages: [{ role: 'user', content: 'hi' }] },
-    signal,
-  )) {
+  for await (const event of adapter.stream(request, signal)) {
     events.push(event);
   }
   return events;
 }
 
+function tokensOf(events: readonly StreamEvent[]): string {
+  return events
+    .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
+    .map((event) => event.token)
+    .join('');
+}
+
 /** 毎ラウンド 1 つのデルタを返すが commit させない: ラウンド数だけを観測する fake。 */
 function neverCommitFetch(): { fetchImpl: FetchImpl; submits(): number } {
   let submits = 0;
-  let payload: Record<string, any> = {};
+  let payload: Payload = {};
   return {
     submits: () => submits,
     fetchImpl: async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
         submits += 1;
-        payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
+        payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
         return json({ taskId: `task_${submits}` });
       }
       const canvas = payload.canvas as {
@@ -78,15 +96,22 @@ function neverCommitFetch(): { fetchImpl: FetchImpl; submits(): number } {
   };
 }
 
-const noCommitConfig = { minRounds: 99, patience: 99 };
-
 describe('EnsembleInference request canvas', () => {
-  it('builds the canvas from the user message when no draft is given', async () => {
-    let seenCanvas: { text: string; spans: unknown[] } | undefined;
+  it('builds one 32-token open span from the user message', () => {
+    const draft = draftFromRequest({ messages: [{ role: 'user', content: ' hi  there ' }] });
+    assert.equal(draft.spans.length, 1);
+    assert.equal(draft.spans[0].id, 's1');
+    assert.equal(draft.spans[0].end - draft.spans[0].start, BLOCK_TOKENS);
+    assert.equal(draft.spans[0].start, draft.text.indexOf('_'.repeat(BLOCK_TOKENS)));
+    assert.match(draft.text, /^hi there :: /);
+    assert.equal(draft.text.length, 'hi there :: '.length + BLOCK_TOKENS);
+  });
+
+  it('stamps version/round and keeps the canvas within wire bounds', async () => {
+    const seen: Payload[] = [];
     const fetchImpl: FetchImpl = async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
-        const payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
-        seenCanvas = payload.canvas;
+        seen.push((JSON.parse(String(init?.body)) as { payload: Payload }).payload);
         return json({ taskId: 'task_draft' });
       }
       return json({ status: 'done', result: { deltas: [] } });
@@ -100,90 +125,219 @@ describe('EnsembleInference request canvas', () => {
       experts: ['base'],
     });
     await assert.rejects(() => collect(adapter), /crowd_unavailable/);
-    assert.ok(seenCanvas);
-    assert.match(seenCanvas!.text, /hi ::/);
-    assert.equal(seenCanvas!.spans.length, 3);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].round, 1);
+    assert.equal(seen[0].canvas.version, 0);
+    assert.equal(seen[0].canvas.spans.length, 1);
+    assert.ok(seen[0].canvas.text.length <= 16_000);
+    assert.throws(
+      () =>
+        new EnsembleInference({
+          baseUrl: 'https://crowd.example.com',
+          apiKey: 'k',
+          fetchImpl: fetchImpl as never,
+          draft: { text: 'x'.repeat(16_001), spans: [] },
+        }),
+      /draft_canvas_too_large/,
+    );
   });
 });
 
-describe('EnsembleInference', () => {
-  it('fans out denoise rounds and streams committed spans', async () => {
-    const bodies: Record<string, unknown>[] = [];
-    let currentPayload: Record<string, any> = {};
+describe('EnsembleInference 8-way fan-out', () => {
+  it('fans 8 denoise tasks out against one snapshot and merges per-position votes', async () => {
+    const payloads: Payload[] = [];
+    const tasks = new Map<string, Payload>();
     const fetchImpl: FetchImpl = async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        bodies.push(body);
-        currentPayload = body.payload as Record<string, any>;
-        return json({ taskId: 'task_ok' });
+        const payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        payloads.push(payload);
+        const taskId = `task_${payload.expert}`;
+        tasks.set(taskId, payload);
+        return json({ taskId });
       }
-      const payload = currentPayload;
-      const round = payload.round as number;
+      const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
+      const payload = tasks.get(taskId)!;
       const canvas = payload.canvas as {
         version: number;
-        text: string;
-        spans: Array<{ id: string; start: number; end: number }>;
+        spans: Array<{ start: number; end: number }>;
       };
       const span = canvas.spans[0];
-      if (round === 1) {
-        return json({
-          status: 'done',
-          result: {
-            deltas: [delta('d1', 'code', canvas.version, 1, [span.start, span.end], 'Crowd')],
-          },
-        });
-      }
-      return json({ status: 'done', result: { deltas: [] } });
+      // 5 experts が CROWD、3 experts が OTHER を選ぶ。確率は同じなので
+      // 重み付き平均 + count penalty で CROWD が勝つ。
+      const text = ['e0', 'e1', 'e2', 'e3', 'e4'].includes(payload.expert) ? CROWD : OTHER;
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(
+              `d_${payload.expert}_1`,
+              payload.expert,
+              canvas.version,
+              1,
+              [span.start, span.end],
+              text,
+            ),
+          ],
+        },
+      });
     };
     const adapter = new EnsembleInference({
       baseUrl: 'https://crowd.example.com',
       apiKey: 'k',
       fetchImpl: fetchImpl as never,
       pollIntervalMs: 1,
-      maxRounds: 3,
-      experts: ['code'],
-      draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
+      sendExpert: true,
+      experts: [...DEFAULT_EXPERTS],
     });
     const events = await collect(adapter);
-    const tokens = events
-      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
-      .map((event) => event.token)
-      .join('');
-    assert.equal(tokens, 'Crowd');
-    assert.equal(events.at(-1)?.type, 'done');
-    assert.ok(bodies.length >= 1);
-    assert.equal(bodies[0].workload, 'theia-inference');
-    const firstPayload = bodies[0].payload as Record<string, unknown>;
-    assert.equal(firstPayload.phase, 'denoise');
-    assert.equal(firstPayload.round, 1);
-    assert.equal(firstPayload.expert, undefined);
-    assert.ok(firstPayload.canvas);
+    assert.deepEqual(
+      payloads.map((payload) => payload.expert),
+      [...DEFAULT_EXPERTS],
+    );
+    assert.equal(payloads.length, 8);
+    for (const payload of payloads) {
+      assert.equal(payload.phase, 'denoise');
+      assert.equal(payload.steps, 1);
+      assert.equal(payload.topK, TOP_K);
+      assert.equal(payload.round, 1);
+      assert.deepEqual(payload.canvas, payloads[0].canvas);
+    }
+    assert.equal(tokensOf(events), CROWD);
+    const meta = events.find(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.deepEqual(meta?.meta.stats, {
+      received: 8,
+      applied: 8,
+      committed: 1,
+      agreement: 1,
+      usedRounds: 1,
+    });
+    assert.deepEqual(events.at(-1), {
+      type: 'done',
+      usage: { steps: 8, tokens: BLOCK_TOKENS },
+    });
   });
 
-  it('rejects stale baseVersion and spoofed experts', async () => {
-    let currentPayload: Record<string, any> = {};
+  it('is deterministic regardless of task completion order', async () => {
+    const payloads: Payload[] = [];
+    const tasks = new Map<string, Payload>();
     const fetchImpl: FetchImpl = async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
-        currentPayload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
-        return json({ taskId: 'task_spoof' });
+        const payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        payloads.push(payload);
+        const taskId = `task_${payload.expert}`;
+        tasks.set(taskId, payload);
+        return json({ taskId });
       }
-      const payload = currentPayload;
-      const span = payload.canvas.spans[0];
-      const stale = payload.round === 1;
+      const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
+      const payload = tasks.get(taskId)!;
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      // 到着順を逆にしても同じマージ結果になるように意図的に遅らせる。
+      const index = DEFAULT_EXPERTS.indexOf(payload.expert);
+      if (index < 4) await new Promise((resolve) => setTimeout(resolve, 2));
       return json({
         status: 'done',
         result: {
           deltas: [
-            stale
-              ? delta('d1', 'evil', -1, 1, [span.start, span.end], 'BAD')
-              : delta(
-                  'd2',
-                  'code',
-                  payload.canvas.version,
-                  payload.round,
-                  [span.start, span.end],
-                  'OK',
-                ),
+            delta(
+              `d_${payload.expert}`,
+              payload.expert,
+              canvas.version,
+              1,
+              [span.start, span.end],
+              index === 4 ? OTHER : CROWD,
+            ),
+          ],
+        },
+      });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      sendExpert: true,
+      experts: [...DEFAULT_EXPERTS],
+    });
+    assert.equal(tokensOf(await collect(adapter)), CROWD);
+  });
+
+  it('requires 32 tokenProbs on every delta (SPEC T1)', async () => {
+    // null は tokenProbs 自体が欠けているケース。
+    const cases: Array<number[] | null> = [
+      null,
+      PROBS.slice(0, 1),
+      PROBS.slice(0, 31),
+      [...PROBS, 0.9],
+    ];
+    for (const tokenProbs of cases) {
+      let payload: Payload = {};
+      const fetchImpl: FetchImpl = async (url, init) => {
+        if (url.endsWith('/crowd/tasks')) {
+          payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+          return json({ taskId: 'task_bad_probs' });
+        }
+        const canvas = payload.canvas as {
+          version: number;
+          spans: Array<{ start: number; end: number }>;
+        };
+        const span = canvas.spans[0];
+        const raw = delta(
+          'd_bad',
+          'e0',
+          canvas.version,
+          1,
+          [span.start, span.end],
+          CROWD,
+          tokenProbs ?? PROBS,
+        ) as { ops: Array<Record<string, unknown>> };
+        if (tokenProbs === null) delete raw.ops[0].tokenProbs;
+        return json({ status: 'done', result: { deltas: [raw] } });
+      };
+      const adapter = new EnsembleInference({
+        baseUrl: 'https://crowd.example.com',
+        apiKey: 'k',
+        fetchImpl: fetchImpl as never,
+        pollIntervalMs: 1,
+        experts: ['e0'],
+      });
+      await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+    }
+  });
+
+  it('rejects stale baseVersion and spoofed experts', async () => {
+    let payload: Payload = {};
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        return json({ taskId: 'task_spoof' });
+      }
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      if (payload.round === 1) {
+        return json({
+          status: 'done',
+          result: {
+            deltas: [
+              delta('d_stale', 'evil', -1, 1, [span.start, span.end], CROWD),
+              delta('d_wrong_round', 'e0', canvas.version, 9, [span.start, span.end], CROWD),
+            ],
+          },
+        });
+      }
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta('d_ok', 'e0', canvas.version, payload.round, [span.start, span.end], CROWD),
           ],
         },
       });
@@ -194,43 +348,44 @@ describe('EnsembleInference', () => {
       fetchImpl: fetchImpl as never,
       pollIntervalMs: 1,
       maxRounds: 2,
-      experts: ['code'],
-      draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
+      experts: ['e0'],
+      sendExpert: true,
+      draft: { text: `A ${'_'.repeat(BLOCK_TOKENS)}`, spans: [{ id: 's1', start: 2, end: 34 }] },
     });
     const events = await collect(adapter);
-    const tokens = events
-      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
-      .map((event) => event.token)
-      .join('');
-    assert.ok(!tokens.includes('BAD'));
-    assert.equal(tokens, 'OK');
+    assert.equal(tokensOf(events), CROWD);
+    const meta = events.find(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.ok(meta?.meta.stats);
+    // なりすましは task 束縛で捨てられ、wrong-round は stale として捨てられる。
+    assert.equal(meta?.meta.stats?.received, 1);
+    assert.equal(meta?.meta.stats?.committed, 0);
   });
 
   it("sends the task expert and drops deltas claiming another task's expert", async () => {
-    const payloads: Record<string, Record<string, unknown>> = {};
-    let currentPayload: Record<string, any> = {};
+    const payloads: Record<string, Payload> = {};
+    let current: Payload = {};
     const fetchImpl: FetchImpl = async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
-        const body = JSON.parse(String(init?.body)) as Record<string, any>;
-        currentPayload = body.payload;
-        const taskId = `task_${String(currentPayload.expert)}`;
-        payloads[taskId] = currentPayload;
+        current = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        const taskId = `task_${current.expert}`;
+        payloads[taskId] = current;
         return json({ taskId });
       }
       const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
-      const canvas = currentPayload.canvas as {
+      const canvas = current.canvas as {
         version: number;
         spans: Array<{ start: number; end: number }>;
       };
       const span = canvas.spans[0];
-      if (taskId === 'task_code' && currentPayload.round === 1) {
+      if (taskId === 'task_e0' && current.round === 1) {
         return json({
           status: 'done',
           result: {
             deltas: [
-              // task_code が task_math の expert 名を名乗るデルタは捨てられるべき。
-              delta('spoof', 'math', canvas.version, 1, [span.start, span.end], 'BAD'),
-              delta('good', 'code', canvas.version, 1, [span.start, span.end], 'OK'),
+              delta('spoof', 'e1', canvas.version, 1, [span.start, span.end], CROWD),
+              delta('good', 'e0', canvas.version, 1, [span.start, span.end], CROWD),
             ],
           },
         });
@@ -243,19 +398,18 @@ describe('EnsembleInference', () => {
       fetchImpl: fetchImpl as never,
       pollIntervalMs: 1,
       maxRounds: 2,
-      experts: ['code', 'math'],
+      experts: ['e0', 'e1'],
       sendExpert: true,
-      draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
+      draft: { text: `A ${'_'.repeat(BLOCK_TOKENS)}`, spans: [{ id: 's1', start: 2, end: 34 }] },
     });
     const events = await collect(adapter);
-    assert.equal(payloads.task_code?.expert, 'code');
-    assert.equal(payloads.task_math?.expert, 'math');
-    const tokens = events
-      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
-      .map((event) => event.token)
-      .join('');
-    assert.ok(!tokens.includes('BAD'));
-    assert.equal(tokens, 'OK');
+    assert.equal(payloads.task_e0?.expert, 'e0');
+    assert.equal(payloads.task_e1?.expert, 'e1');
+    assert.equal(tokensOf(events), CROWD);
+    const meta = events.find(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.equal(meta?.meta.stats?.received, 1);
   });
 
   it('stops immediately on abort', async () => {
@@ -270,10 +424,10 @@ describe('EnsembleInference', () => {
       apiKey: 'k',
       fetchImpl: fetchImpl as never,
       pollIntervalMs: 1,
-      experts: ['code'],
-      draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
+      experts: ['e0'],
+      draft: { text: `A ${'_'.repeat(BLOCK_TOKENS)}`, spans: [{ id: 's1', start: 2, end: 34 }] },
     });
-    assert.deepEqual(await collect(adapter, controller.signal), []);
+    assert.deepEqual(await collect(adapter, undefined, controller.signal), []);
   });
 });
 
@@ -323,8 +477,6 @@ describe('EnsembleInference response limits', () => {
       maxRounds: 1,
       experts: ['base'],
     });
-    // submit が全失敗するため stream は crowd_unavailable にするが、
-    // ボディは最初のチャンクで読み取りを打ち切る（無限に pull しない）。
     await assert.rejects(() => bounded(adapter), /crowd_unavailable/);
     assert.ok(reads <= 2, 'must stop reading once the byte limit is exceeded');
   });
@@ -353,7 +505,7 @@ describe('EnsembleInference response limits', () => {
 });
 
 describe('EnsembleInference budgets', () => {
-  it('stops after the default 3 rounds when maxRounds is omitted', async () => {
+  it(`stops after the default ${DEFAULT_MAX_ROUNDS} rounds when maxRounds is omitted`, async () => {
     const fake = neverCommitFetch();
     const adapter = new EnsembleInference({
       baseUrl: 'https://crowd.example.com',
@@ -361,10 +513,10 @@ describe('EnsembleInference budgets', () => {
       fetchImpl: fake.fetchImpl as never,
       pollIntervalMs: 1,
       experts: ['base'],
-      config: noCommitConfig,
+      config: { minRounds: 99, patience: 99 },
     });
     const events = await collect(adapter);
-    assert.equal(fake.submits(), 3);
+    assert.equal(fake.submits(), DEFAULT_MAX_ROUNDS);
     assert.equal(events.at(-1)?.type, 'done');
   });
 
@@ -377,7 +529,7 @@ describe('EnsembleInference budgets', () => {
       pollIntervalMs: 1,
       maxRounds: 8,
       experts: ['base'],
-      config: noCommitConfig,
+      config: { minRounds: 99, patience: 99 },
     });
     const events = await collect(adapter);
     assert.equal(fake.submits(), 8);
@@ -401,15 +553,14 @@ describe('EnsembleInference budgets', () => {
     });
     const startedAt = performance.now();
     await assert.rejects(() => collect(adapter), /crowd_unavailable/);
-    // 予算を過ぎたら end-to-end timeout (2s) を待たずに fail すること。
     assert.ok(performance.now() - startedAt < 500);
   });
 
   it('accepts a first event that arrives inside the budget', async () => {
-    let payload: Record<string, any> = {};
+    let payload: Payload = {};
     const fetchImpl: FetchImpl = async (url, init) => {
       if (url.endsWith('/crowd/tasks')) {
-        payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
+        payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
         return json({ taskId: 'task_in_time' });
       }
       await new Promise((resolve) => setTimeout(resolve, 15));
@@ -428,7 +579,7 @@ describe('EnsembleInference budgets', () => {
               canvas.version,
               payload.round,
               [span.start, span.end],
-              'Crowd',
+              CROWD,
             ),
           ],
         },
@@ -445,11 +596,7 @@ describe('EnsembleInference budgets', () => {
       experts: ['base'],
     });
     const events = await collect(adapter);
-    const tokens = events
-      .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
-      .map((event) => event.token)
-      .join('');
-    assert.equal(tokens, 'Crowd');
+    assert.equal(tokensOf(events), CROWD);
     assert.equal(events.at(-1)?.type, 'done');
   });
 
@@ -463,7 +610,7 @@ describe('EnsembleInference budgets', () => {
       timeoutMs: 50,
       firstEventTimeoutMs: 5_000,
       experts: ['base'],
-      config: noCommitConfig,
+      config: { minRounds: 99, patience: 99 },
     });
     const events: StreamEvent[] = [];
     await assert.rejects(async () => {
@@ -472,7 +619,6 @@ describe('EnsembleInference budgets', () => {
         new AbortController().signal,
       )) {
         events.push(event);
-        // ラウンド 1 の meta を読んだ時点で共通 deadline を過ぎさせる。
         if (event.type === 'meta') await new Promise((resolve) => setTimeout(resolve, 70));
       }
     }, /crowd_unavailable/);

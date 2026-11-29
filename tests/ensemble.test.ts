@@ -21,6 +21,7 @@ import {
   type EnsembleState,
   reduceRound,
 } from '../src/lib/core/ensemble.ts';
+import { mergeTokenBlock, type TokenBlockProposal } from '../src/lib/core/merge.ts';
 import type { TheiaDelta } from '../src/lib/core/types.ts';
 
 const TEXT = '____ と ____';
@@ -136,6 +137,100 @@ describe('delta validation', () => {
     assert.equal(deltaTokenProbability(delta()), null);
     assert.equal(deltaConfidence(withProbs), 0.81);
     assert.equal(deltaConfidence(delta({ confidence: 0.4 })), 0.4);
+  });
+
+  it('enforces the 32-token block size when requested (SPEC T1)', () => {
+    const snap = snapshot(createCanvas(TEXT, SPANS));
+    const probs = Array.from({ length: 32 }, () => 0.9);
+    const withBlock = delta({
+      ops: [{ kind: 'replace', span: [0, 4], text: 'aaaa', tokenProbs: probs }],
+    });
+    assert.equal(
+      parseDelta(withBlock, snap, { expectedTokenCount: 32 }).ops[0].tokenProbs?.length,
+      32,
+    );
+    assert.throws(() => parseDelta(delta(), snap, { expectedTokenCount: 32 }));
+    assert.throws(() =>
+      parseDelta(
+        delta({
+          ops: [{ kind: 'replace', span: [0, 4], text: 'aaaa', tokenProbs: probs.slice(1) }],
+        }),
+        snap,
+        { expectedTokenCount: 32 },
+      ),
+    );
+    // 既定の parseDelta は任意のトークン数も受け付ける（後方互換）。
+    assert.equal(parseDelta(delta(), snap).ops[0].text, 'コード');
+  });
+});
+
+function proposal(
+  expert: string,
+  token: string,
+  probability: number,
+  overrides: Partial<TokenBlockProposal> = {},
+): TokenBlockProposal {
+  return {
+    expert,
+    tokens: [token],
+    probabilities: [probability],
+    confidence: 1,
+    reliability: 1,
+    ageSteps: 0,
+    ...overrides,
+  };
+}
+
+describe('token block merge', () => {
+  it('weights by confidence, reliability and freshness', () => {
+    const merged = mergeTokenBlock(
+      [
+        proposal('e0', 'a', 1, { confidence: 0.2 }),
+        proposal('e1', 'b', 1),
+        proposal('e2', 'a', 1, { ageSteps: 3 }),
+      ],
+      { decay: 0.5 },
+    );
+    assert.deepEqual(merged.tokens, ['b']);
+    assert.deepEqual(merged.contributors, ['e1']);
+  });
+
+  it('penalises a token proposed by more experts', () => {
+    const proposals = [
+      proposal('e0', 'a', 0.5),
+      proposal('e1', 'a', 0.5),
+      proposal('e2', 'b', 0.5),
+    ];
+    assert.deepEqual(mergeTokenBlock(proposals, { repulsion: 0.3 }).tokens, ['b']);
+    assert.deepEqual(mergeTokenBlock(proposals, { repulsion: 0 }).tokens, ['a']);
+  });
+
+  it('is independent of proposal order', () => {
+    const forward = [proposal('e0', 'a', 0.9), proposal('e1', 'a', 0.9), proposal('e2', 'b', 0.8)];
+    const merged = mergeTokenBlock(forward, { decay: 1 });
+    assert.deepEqual(merged, mergeTokenBlock([...forward].reverse(), { decay: 1 }));
+    assert.deepEqual(merged.tokens, ['a']);
+  });
+
+  it('merges all 32 positions and reports the selected probabilities', () => {
+    const probs = Array.from({ length: 32 }, (_unused, index) => 0.5 + index / 100);
+    const block = mergeTokenBlock(
+      [
+        {
+          expert: 'e0',
+          tokens: Array.from({ length: 32 }, () => 'x'),
+          probabilities: probs,
+          confidence: 0.9,
+          reliability: 0.5,
+          ageSteps: 0,
+        },
+      ],
+      { decay: 1 },
+    );
+    assert.equal(block.tokens.length, 32);
+    assert.equal(block.probabilities.length, 32);
+    assert.ok(block.confidence > 0 && block.confidence <= 1);
+    assert.deepEqual(block.contributors, ['e0']);
   });
 });
 
@@ -323,6 +418,52 @@ describe('ensemble rounds', () => {
     );
     assert.equal(fourth.stats.commits, 0);
     assert.equal(fourth.stats.gateReasons.budget, 1);
+  });
+
+  it('merges 8 expert token vectors before the commit gates', () => {
+    const probs = Array.from({ length: 32 }, () => 0.9);
+    const deltas = Array.from({ length: 8 }, (_unused, index) => ({
+      id: `d_e${index}`,
+      expert: `e${index}`,
+      baseVersion: 0,
+      round: 1,
+      confidence: 0.9,
+      ops: [
+        {
+          kind: 'replace' as const,
+          span: [0, 4] as [number, number],
+          text: index < 5 ? 'aaaa' : 'bbbb',
+          tokenProbs: probs,
+        },
+      ],
+    }));
+    const result = reduceRound(createEnsemble(TEXT, SPANS), deltas, {
+      config: config(),
+      expectedTokenCount: 32,
+      merge: {},
+    });
+    assert.equal(result.stats.received, 8);
+    // マージで勝った 5 expert だけが証拠として残る。
+    assert.equal(result.stats.applied, 5);
+    assert.equal(result.stats.commits, 1);
+    assert.match(result.state.canvas.text, /^aaaa と ____$/);
+    assert.equal(result.stats.agreement, 1);
+  });
+
+  it('drops a delta whose tokenProbs do not match the block size', () => {
+    const result = reduceRound(
+      createEnsemble(TEXT, SPANS),
+      [
+        delta({
+          id: 'short',
+          ops: [{ kind: 'replace', span: [0, 4], text: 'aaaa', tokenProbs: [0.9, 0.9, 0.9, 0.9] }],
+        }),
+      ],
+      { config: config(), expectedTokenCount: 32, merge: {} },
+    );
+    assert.equal(result.stats.rejectedInvalid, 1);
+    assert.equal(result.stats.applied, 0);
+    assert.equal(result.stats.commits, 0);
   });
 
   it('reports coverage, agreement, and completion', () => {

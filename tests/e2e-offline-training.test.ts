@@ -4,7 +4,8 @@ import type { StreamEvent } from '../src/lib/core/types.ts';
 import { createDeps, type TheiaDeps, type TheiaEnv } from '../src/lib/server/compose.ts';
 import { handleApi } from '../src/lib/server/handler.ts';
 
-const EXPECTED_TEXT = 'Crowd';
+const EXPECTED_TEXT = 'Crowd'.padEnd(32, '_');
+const TOKEN_PROBS = Array.from({ length: 32 }, () => 0.9);
 const EXPERTS = ['code', 'math'];
 const CONVERSATION_ID = 'conv_e2e_offline';
 const CROWD_URL = 'https://crowd.example.com';
@@ -60,7 +61,7 @@ function installCrowd(): FakeCrowd {
                   kind: 'replace',
                   span: [span.start, span.end],
                   text: EXPECTED_TEXT,
-                  tokenProbs: [0.9],
+                  tokenProbs: TOKEN_PROBS,
                 },
               ],
             },
@@ -148,7 +149,7 @@ function assertCommittedStream(body: string, events: StreamEvent[], submits: num
 
   const done = events.at(-1);
   if (done?.type === 'done') {
-    assert.deepEqual(done.usage, { steps: 1, tokens: tokens.length });
+    assert.deepEqual(done.usage, { steps: EXPERTS.length, tokens: EXPECTED_TEXT.length });
   }
   assert.equal(submits, EXPERTS.length);
 }
@@ -194,7 +195,7 @@ describe('E2E: createDeps -> handleApi -> EnsembleInference -> SSE -> commit log
       assert.equal(entry.committedText, EXPECTED_TEXT);
       assert.equal(entry.round, 1);
       assert.equal(entry.canvasVersion, 0);
-      assert.deepEqual(entry.tokenProbs, [0.9]);
+      assert.deepEqual(entry.tokenProbs, TOKEN_PROBS);
       assert.ok(entry.confidence > 0);
       assert.ok(entry.margin > 0);
       assert.ok(entry.support >= 1);

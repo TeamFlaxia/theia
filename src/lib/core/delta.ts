@@ -61,7 +61,12 @@ function findEditableSpan(
   return null;
 }
 
-function parseOp(value: unknown, canvas: TheiaCanvas, allowRevisions: boolean): TheiaEditOp {
+function parseOp(
+  value: unknown,
+  canvas: TheiaCanvas,
+  allowRevisions: boolean,
+  expectedTokenCount?: number,
+): TheiaEditOp {
   if (!isRecord(value)) throw new DeltaError('op must be an object');
   if (value.kind !== 'replace') throw new DeltaError('v1 only accepts replace ops');
   if (!Array.isArray(value.span) || value.span.length !== 2) {
@@ -92,9 +97,16 @@ function parseOp(value: unknown, canvas: TheiaCanvas, allowRevisions: boolean): 
     throw new DeltaError('op.span does not match an editable span');
   }
   const op: TheiaEditOp = { kind: 'replace', span: [start, end], text: value.text };
+  if (expectedTokenCount !== undefined && value.tokenProbs === undefined) {
+    throw new DeltaError('op.tokenProbs is required');
+  }
   if (value.tokenProbs !== undefined) {
     if (!Array.isArray(value.tokenProbs) || value.tokenProbs.length > MAX_DELTA_TOKEN_PROBS) {
       throw new DeltaError('op.tokenProbs is invalid');
+    }
+    if (expectedTokenCount !== undefined && value.tokenProbs.length !== expectedTokenCount) {
+      // SPEC T1: tokenProbs.length === the token count of the block (32).
+      throw new DeltaError('op.tokenProbs length does not match the block size');
     }
     for (const probability of value.tokenProbs) {
       if (!isFiniteNumber(probability) || probability < 0 || probability > 1) {
@@ -115,7 +127,7 @@ function parseOp(value: unknown, canvas: TheiaCanvas, allowRevisions: boolean): 
 export function parseDelta(
   value: unknown,
   canvas: TheiaCanvas,
-  options: { allowRevisions?: boolean } = {},
+  options: { allowRevisions?: boolean; expectedTokenCount?: number } = {},
 ): TheiaDelta {
   const allowRevisions = options.allowRevisions === true;
   if (!isRecord(value)) throw new DeltaError('delta must be an object');
@@ -148,7 +160,7 @@ export function parseDelta(
   const spans = new Set<string>();
   const ops: TheiaEditOp[] = [];
   for (const raw of value.ops) {
-    const op = parseOp(raw, canvas, allowRevisions);
+    const op = parseOp(raw, canvas, allowRevisions, options.expectedTokenCount);
     const key = `${op.span[0]}:${op.span[1]}`;
     if (spans.has(key)) throw new DeltaError('delta targets the same span twice');
     spans.add(key);

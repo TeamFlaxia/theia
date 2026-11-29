@@ -20,6 +20,7 @@ import {
   decayEvidence,
   MAX_CANVAS_CHARS,
   openSpanCount,
+  type SpanState,
   snapshot,
   spanAt,
 } from './canvas.ts';
@@ -28,6 +29,7 @@ import {
   cloneReliability,
   type ReliabilityState,
   recordOutcome,
+  reliabilityOf,
 } from './confidence.ts';
 import {
   DEFAULT_GATE,
@@ -40,6 +42,7 @@ import {
   shouldStop,
 } from './convergence.ts';
 import { DeltaLockError, parseDelta } from './delta.ts';
+import { mergeTokenBlock, type TokenBlockProposal } from './merge.ts';
 import type { TheiaDelta, TheiaSpan } from './types.ts';
 
 export interface EnsembleConfig extends GateConfig, StopConfig {
@@ -114,6 +117,13 @@ export interface ReduceOptions {
   expectedRound?: number;
   /** Host-stamped canvas version; rejects a node that did not see it. */
   expectedBaseVersion?: number;
+  /** Node deltas must carry exactly this many token probabilities (SPEC T1). */
+  expectedTokenCount?: number;
+  /**
+   * Merge accepted per-token proposals across experts into one block per span
+   * before applying the commit gates. Without it, raw op texts compete as-is.
+   */
+  merge?: { repulsion?: number };
 }
 
 export interface ReduceResult {
@@ -154,6 +164,89 @@ function claimedBaseVersion(value: unknown): number | null {
   if (!isRecord(value)) return null;
   const version = value.baseVersion;
   return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : null;
+}
+
+interface MergedBlock {
+  span: SpanState;
+  text: string;
+  proposals: Array<{ expert: string; deltaId: string; weight: number }>;
+}
+
+/**
+ * Reduce the accepted per-token proposals to one deterministic block per span.
+ * Each expert contributes at most one proposal, so a node cannot multiply its
+ * weight by repeating ids or text.
+ */
+function mergeAcceptedBlocks(
+  accepted: readonly { delta: TheiaDelta; weight: number }[],
+  canvas: CanvasState,
+  config: EnsembleConfig,
+  reliability: ReliabilityState,
+  round: number,
+  repulsion: number | undefined,
+): MergedBlock[] {
+  const bySpan = new Map<
+    string,
+    { span: SpanState; best: Map<string, { delta: TheiaDelta; weight: number }> }
+  >();
+  for (const entry of accepted) {
+    for (const op of entry.delta.ops) {
+      if (!op.tokenProbs || op.tokenProbs.length === 0) continue;
+      const span = spanAt(canvas, op.span[0], op.span[1]);
+      if (!span || (!span.open && !config.allowRevisions)) continue;
+      const key = `${op.span[0]}:${op.span[1]}`;
+      let group = bySpan.get(key);
+      if (!group) {
+        group = { span, best: new Map() };
+        bySpan.set(key, group);
+      }
+      const previous = group.best.get(entry.delta.expert);
+      if (
+        !previous ||
+        entry.weight > previous.weight ||
+        (entry.weight === previous.weight && entry.delta.id < previous.delta.id)
+      ) {
+        group.best.set(entry.delta.expert, entry);
+      }
+    }
+  }
+
+  const merged: MergedBlock[] = [];
+  for (const group of bySpan.values()) {
+    const entries = [...group.best.entries()].sort((a, b) =>
+      a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+    );
+    const proposals: TokenBlockProposal[] = [];
+    for (const [expert, entry] of entries) {
+      const op = entry.delta.ops.find(
+        (candidate) =>
+          candidate.span[0] === group.span.start &&
+          candidate.span[1] === group.span.end &&
+          !!candidate.tokenProbs,
+      );
+      if (!op?.tokenProbs) continue;
+      proposals.push({
+        expert,
+        tokens: Array.from(op.text),
+        probabilities: op.tokenProbs,
+        confidence: entry.delta.confidence,
+        reliability: reliabilityOf(reliability, expert),
+        ageSteps: Math.max(0, round - entry.delta.round, entry.delta.ageRounds ?? 0),
+      });
+    }
+    const block = mergeTokenBlock(proposals, { decay: config.decay, repulsion });
+    if (block.tokens.length === 0) continue;
+    const byId = new Map(entries.map(([expert, entry]) => [expert, entry]));
+    merged.push({
+      span: group.span,
+      text: block.tokens.join(''),
+      proposals: block.contributors.flatMap((expert) => {
+        const entry = byId.get(expert);
+        return entry ? [{ expert, deltaId: entry.delta.id, weight: entry.weight }] : [];
+      }),
+    });
+  }
+  return merged;
 }
 
 /**
@@ -230,7 +323,10 @@ export function reduceRound(
     }
     let delta: TheiaDelta;
     try {
-      delta = parseDelta(raw, baseSnapshot, { allowRevisions: config.allowRevisions });
+      delta = parseDelta(raw, baseSnapshot, {
+        allowRevisions: config.allowRevisions,
+        expectedTokenCount: options.expectedTokenCount,
+      });
     } catch (error) {
       if (error instanceof DeltaLockError && !config.allowRevisions) {
         stats.rejectedLocked += 1;
@@ -268,40 +364,59 @@ export function reduceRound(
     accepted.push({ delta, weight });
   }
 
-  // One expert may send several deltas for the same span in a round. Keep only
-  // its strongest candidate so a node cannot multiply weight through repeated
-  // ids; the host additionally stamps `allowedExperts` to make a quorum real.
-  const best = new Map<string, { weight: number; text: string; expert: string; deltaId: string }>();
-  for (const { delta, weight } of accepted) {
-    for (const op of delta.ops) {
-      const span = spanAt(canvas, op.span[0], op.span[1]);
-      if (!span || (!span.open && !config.allowRevisions)) continue;
-      const key = `${delta.expert}\u0000${op.span[0]}:${op.span[1]}`;
-      const previous = best.get(key);
-      // Equal weight from the same expert must not depend on arrival order.
-      if (
-        !previous ||
-        weight > previous.weight ||
-        (weight === previous.weight && op.text < previous.text)
-      ) {
-        best.set(key, {
-          weight,
-          text: op.text,
-          expert: delta.expert,
-          deltaId: delta.id,
-        });
+  const contributors = new Set<string>();
+  if (options.merge) {
+    for (const block of mergeAcceptedBlocks(
+      accepted,
+      canvas,
+      config,
+      reliability,
+      round,
+      options.merge.repulsion,
+    )) {
+      for (const proposal of block.proposals) {
+        addEvidence(canvas, block.span, block.text, proposal.weight, proposal.expert, round);
+        contributors.add(proposal.deltaId);
       }
     }
-  }
-  const contributors = new Set<string>();
-  for (const [key, entry] of best) {
-    const separator = key.indexOf('\u0000');
-    const spanKey = key.slice(separator + 1);
-    const [start, end] = spanKey.split(':').map(Number);
-    const span = spanAt(canvas, start, end);
-    if (!span || !Number.isInteger(start) || !Number.isInteger(end)) continue;
-    addEvidence(canvas, span, entry.text, entry.weight, entry.expert, round);
-    contributors.add(entry.deltaId);
+  } else {
+    // One expert may send several deltas for the same span in a round. Keep only
+    // its strongest candidate so a node cannot multiply weight through repeated
+    // ids; the host additionally stamps `allowedExperts` to make a quorum real.
+    const best = new Map<
+      string,
+      { weight: number; text: string; expert: string; deltaId: string }
+    >();
+    for (const { delta, weight } of accepted) {
+      for (const op of delta.ops) {
+        const span = spanAt(canvas, op.span[0], op.span[1]);
+        if (!span || (!span.open && !config.allowRevisions)) continue;
+        const key = `${delta.expert}\u0000${op.span[0]}:${op.span[1]}`;
+        const previous = best.get(key);
+        // Equal weight from the same expert must not depend on arrival order.
+        if (
+          !previous ||
+          weight > previous.weight ||
+          (weight === previous.weight && op.text < previous.text)
+        ) {
+          best.set(key, {
+            weight,
+            text: op.text,
+            expert: delta.expert,
+            deltaId: delta.id,
+          });
+        }
+      }
+    }
+    for (const [key, entry] of best) {
+      const separator = key.indexOf('\u0000');
+      const spanKey = key.slice(separator + 1);
+      const [start, end] = spanKey.split(':').map(Number);
+      const span = spanAt(canvas, start, end);
+      if (!span || !Number.isInteger(start) || !Number.isInteger(end)) continue;
+      addEvidence(canvas, span, entry.text, entry.weight, entry.expert, round);
+      contributors.add(entry.deltaId);
+    }
   }
   stats.applied = contributors.size;
   stats.superseded = accepted.length - contributors.size;

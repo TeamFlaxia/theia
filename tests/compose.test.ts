@@ -124,7 +124,7 @@ describe('compose configuration', () => {
   it('uses the reduced defaults for the host reducer', () => {
     const deps = createDeps({ ...baseEnv, THEIA_ENSEMBLE: '1' });
     assert.equal(deps.degradedReason, undefined);
-    assert.equal(ensembleOptions(deps).maxRounds, 3);
+    assert.equal(ensembleOptions(deps).maxRounds, 64);
     assert.equal(ensembleOptions(deps).firstEventTimeoutMs, 30_000);
   });
 
