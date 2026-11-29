@@ -16,14 +16,14 @@ Theia は**既に学習信号を持っている**が、それを捨てている:
 
 ## 1. 現在の学習信号（事実）
 
-| 信号          | 実装                                                                   | 現状                                |
-| ------------- | ---------------------------------------------------------------------- | ----------------------------------- |
-| `reliability` | `alpha/(alpha+beta)`、初期 0.5、勝者 α+1／敗者 β+1、観測 64 でスケール | リクエスト内のみ、破棄              |
-| `freshness`   | `decay^age`、`maxWeight=4` cap                                         | 固定 decay、勾配なし                |
-| `stability`   | `ConfidenceContext` にフックがあるが常に 1                             | **空フック（最大の未活用余地）**    |
-| `RoundStats`  | received/applied/rejected*/commits/agreement/gateReasons/stopped       | 収集するが誰も読まない              |
+| 信号          | 実装                                                                   | 現状                                                 |
+| ------------- | ---------------------------------------------------------------------- | ---------------------------------------------------- |
+| `reliability` | `alpha/(alpha+beta)`、初期 0.5、勝者 α+1／敗者 β+1、観測 64 でスケール | リクエスト内のみ、破棄                               |
+| `freshness`   | `decay^age`、`maxWeight=4` cap                                         | 固定 decay、勾配なし                                 |
+| `stability`   | `ConfidenceContext` にフックがあるが常に 1                             | **空フック（最大の未活用余地）**                     |
+| `RoundStats`  | received/applied/rejected*/commits/agreement/gateReasons/stopped       | 収集するが誰も読まない                               |
 | `tokenProbs`  | `deltaConfidence = min(self, geomean)`                                 | **node 0.11.7 が 32 確率を付与（SPEC T1 実装済み）** |
-| ECE           | C6 ゲートで定義のみ                                                    | 実計測なし                          |
+| ECE           | C6 ゲートで定義のみ                                                    | 実計測なし                                           |
 
 **自己教師の構造**: 正解ラベルは外部 judge ではなく **host 自身の commit 決定**。
 したがって feedback loop（勝った expert がさらに勝ちやすい）があり、
