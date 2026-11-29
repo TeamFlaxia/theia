@@ -102,6 +102,8 @@ export interface RoundStats {
   coverage: number;
   agreement: number;
   gateReasons: Partial<Record<GateReason, number>>;
+  /** Set only when a commit used the last-resort fallback, never on a normal commit. */
+  commitReason?: GateReason;
   stopped: StopReason | null;
 }
 
@@ -422,6 +424,7 @@ export function reduceRound(
   stats.superseded = accepted.length - contributors.size;
 
   const decisions: CommitDecision[] = [];
+  let fallbackCommitted = false;
   for (const span of canvas.spans) {
     const decision = decideSpan(span, round, config);
     stats.gateReasons[decision.reason] = (stats.gateReasons[decision.reason] ?? 0) + 1;
@@ -436,6 +439,7 @@ export function reduceRound(
       margin: decision.margin,
       support: decision.support,
     });
+    if (decision.reason === 'fallback-best') fallbackCommitted = true;
     if (!span.open) stats.revisions += 1;
   }
 
@@ -449,6 +453,12 @@ export function reduceRound(
   if (projectedLength > MAX_CANVAS_CHARS) {
     stats.rejectedOversize = decisions.length;
     decisions.length = 0;
+  }
+
+  // Surface the fallback in stats/meta so an answer produced by the last-resort
+  // path is transparent instead of looking like an ordinary converged commit.
+  if (fallbackCommitted && decisions.length > 0) {
+    stats.commitReason = 'fallback-best';
   }
 
   for (const decision of decisions) {

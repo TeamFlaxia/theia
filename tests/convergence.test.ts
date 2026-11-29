@@ -28,8 +28,10 @@ describe('isDegenerateText', () => {
   it('rejects punctuation-only and letter-less text', () => {
     assert.equal(isDegenerateText(''), true);
     assert.equal(isDegenerateText(',,,,,,,,,,,,,,,,'), true);
-    assert.equal(isDegenerateText('the is:,,,,,,,,,,'), true);
     assert.equal(isDegenerateText('___'), true);
+    // 1 文字以上の英字は通すが、句読点が 90% を超えるものは依然として除外する。
+    assert.equal(isDegenerateText('the is:,,,,,,,,,,'), false);
+    assert.equal(isDegenerateText('a,,,,,,,,,,'), true);
   });
 
   it('accepts short real words and ignores canvas padding', () => {
@@ -37,12 +39,13 @@ describe('isDegenerateText', () => {
     assert.equal(isDegenerateText('Crowd'.padEnd(32, '_')), false);
     assert.equal(isDegenerateText('コード'), false);
     assert.equal(isDegenerateText('one two three'), false);
+    assert.equal(isDegenerateText('the is:,,,,,,,,,,'.padEnd(32, '_')), false);
   });
 
   it('honours configurable thresholds without mutating defaults', () => {
     assert.equal(isDegenerateText('one two', { minAlphaTokens: 3 }), true);
     assert.equal(isDegenerateText('alpha, beta!', { maxPunctuationRatio: 0.1 }), true);
-    assert.deepEqual(DEFAULT_TEXT_QUALITY, { minAlphaTokens: 1, maxPunctuationRatio: 0.5 });
+    assert.deepEqual(DEFAULT_TEXT_QUALITY, { minAlphaTokens: 1, maxPunctuationRatio: 0.9 });
     assert.equal(isDegenerateText(',,,,'), true, 'pure: repeated calls agree');
   });
 });
@@ -64,10 +67,10 @@ describe('shouldStop', () => {
     );
   });
 
-  it('requires a few alphabetic tokens in committed text', () => {
+  it('accepts one alphabetic token by default, but honours a stricter override', () => {
     const singleWord = input({ round: 4, committedText: 'alpha' });
-    assert.equal(shouldStop(singleWord, config()), null);
-    assert.equal(shouldStop(singleWord, config({ minAlphaTokens: 1 })), 'complete');
+    assert.equal(shouldStop(singleWord, config()), 'complete');
+    assert.equal(shouldStop(singleWord, config({ minAlphaTokens: 3 })), null);
   });
 
   it('still enforces the patience and hard cap after the minimum', () => {

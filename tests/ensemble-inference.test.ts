@@ -229,7 +229,7 @@ describe('EnsembleInference 8-way fan-out', () => {
     });
   });
 
-  it('never commits comma-only output and still runs the minimum rounds', async () => {
+  it('falls back to the best candidate after the minimum rounds instead of an empty answer', async () => {
     const payloads: Payload[] = [];
     const tasks = new Map<string, Payload>();
     const commas = ','.repeat(BLOCK_TOKENS);
@@ -273,13 +273,22 @@ describe('EnsembleInference 8-way fan-out', () => {
       experts: ['e0'],
     });
     const events = await collect(adapter);
-    assert.equal(payloads.length, MIN_ROUNDS);
-    assert.equal(tokensOf(events), '');
+    // 最低ラウンドまではポン引きを拒否し、その後 1 度だけ fallback で確定する。
     const metas = events.filter(
       (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
     );
+    for (const meta of metas.slice(0, MIN_ROUNDS - 1)) {
+      assert.equal(meta.meta.stats?.committed, 0);
+      assert.equal(meta.meta.stats?.commitReason, undefined);
+    }
+    const fallbackMeta = metas.find((meta) => meta.meta.stats?.commitReason === 'fallback-best');
+    assert.ok(fallbackMeta, 'the fallback must be visible in meta.stats');
+    assert.equal(fallbackMeta.meta.stats?.usedRounds, MIN_ROUNDS);
+    assert.equal(fallbackMeta.meta.stats?.committed, 1);
+    assert.equal(tokensOf(events), commas);
+    // 退化したコミットは complete とみなされず、patience で停止する。
+    assert.equal(payloads.length, MIN_ROUNDS + 3);
     assert.equal(metas.at(-1)?.meta.stats?.committed, 0);
-    assert.equal(metas.at(-1)?.meta.stats?.usedRounds, MIN_ROUNDS);
   });
 
   it('is deterministic regardless of task completion order', async () => {

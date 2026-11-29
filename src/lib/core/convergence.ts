@@ -52,7 +52,7 @@ export interface TextQualityConfig {
 
 export const DEFAULT_TEXT_QUALITY: TextQualityConfig = {
   minAlphaTokens: 1,
-  maxPunctuationRatio: 0.5,
+  maxPunctuationRatio: 0.9,
 };
 
 const ALPHA_TOKEN = /\p{L}+/gu;
@@ -68,11 +68,13 @@ export function isDegenerateText(text: string, config: Partial<TextQualityConfig
   const { minAlphaTokens, maxPunctuationRatio } = { ...DEFAULT_TEXT_QUALITY, ...config };
   const alphaTokens = text.match(ALPHA_TOKEN)?.length ?? 0;
   if (alphaTokens < minAlphaTokens) return true;
-  const visible = Array.from(text).filter((character) => !SPACE.test(character));
+  // Canvas padding is not proposed text: exclude it from both sides of the
+  // ratio so a partially filled block is judged on what was actually written.
+  const visible = Array.from(text).filter(
+    (character) => character !== '_' && !SPACE.test(character),
+  );
   if (visible.length === 0) return true;
-  const punctuation = visible.filter(
-    (character) => character !== '_' && PUNCTUATION.test(character),
-  ).length;
+  const punctuation = visible.filter((character) => PUNCTUATION.test(character)).length;
   return punctuation / visible.length > maxPunctuationRatio;
 }
 
@@ -86,6 +88,7 @@ export type GateReason =
   | 'support'
   | 'persistence'
   | 'margin'
+  | 'fallback-best'
   | 'commit';
 
 export interface GateDecision {
@@ -97,13 +100,31 @@ export interface GateDecision {
   support: number;
 }
 
-export function decideSpan(span: SpanState, round: number, config: GateConfig): GateDecision {
-  // Never lock in punctuation-only output: keeping the span open lets later
-  // rounds propose real text against the same canvas.
-  const { candidate, margin, support } = projectSpan(
+export function decideSpan(
+  span: SpanState,
+  round: number,
+  config: GateConfig & { minStopRounds?: number },
+): GateDecision {
+  // Never lock in punctuation-only output before MIN_ROUNDS: keeping the span
+  // open lets later rounds propose real text against the same canvas.
+  let { candidate, margin, support } = projectSpan(
     span,
     (text) => !isDegenerateText(text, config.textQuality),
   );
+  let fallback = false;
+  if (!candidate && span.open && round >= (config.minStopRounds ?? DEFAULT_STOP.minStopRounds)) {
+    // Last resort: no candidate clears even the relaxed text gate. Commit the
+    // best-scoring candidate once instead of silently returning an empty answer.
+    // Support/persistence/cooldown still apply; only the meaningless margin
+    // between rejected candidates is waived.
+    const best = projectSpan(span);
+    if (best.candidate) {
+      candidate = best.candidate;
+      margin = best.margin;
+      support = best.support;
+      fallback = true;
+    }
+  }
   const base = {
     text: candidate?.text ?? null,
     weight: candidate?.weight ?? 0,
@@ -130,8 +151,8 @@ export function decideSpan(span: SpanState, round: number, config: GateConfig): 
   if (round - candidate.firstRound + 1 < config.minRounds) {
     return { commit: false, reason: 'persistence', ...base };
   }
-  if (margin < config.margin) return { commit: false, reason: 'margin', ...base };
-  return { commit: true, reason: 'commit', ...base };
+  if (!fallback && margin < config.margin) return { commit: false, reason: 'margin', ...base };
+  return { commit: true, reason: fallback ? 'fallback-best' : 'commit', ...base };
 }
 
 export interface StopConfig {
@@ -151,8 +172,8 @@ export const DEFAULT_STOP: StopConfig = {
   patience: 3,
   maxRounds: 128,
   minStopRounds: 4,
-  minAlphaTokens: 3,
-  maxPunctuationRatio: 0.5,
+  minAlphaTokens: 1,
+  maxPunctuationRatio: 0.9,
 };
 
 export type StopReason = 'complete' | 'stalled' | 'max-rounds';

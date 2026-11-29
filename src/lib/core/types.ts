@@ -67,6 +67,8 @@ export interface SwarmMeta {
     committed: number;
     agreement: number;
     usedRounds: number;
+    /** Present only when a commit used the last-resort 'fallback-best' path. */
+    commitReason?: string;
   };
   /** 実エンジンに未接続であることの明示など。 */
   notice?: string;

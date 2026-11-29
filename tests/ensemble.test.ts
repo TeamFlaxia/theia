@@ -546,6 +546,39 @@ describe('ensemble rounds', () => {
     assert.match(second.state.canvas.text, /^real text と ____$/);
   });
 
+  it('commits the best candidate once via fallback after the minimum rounds', () => {
+    const text = 'a,,,,,,,,,,'; // 1 文字だけ英字、句読点比 > 0.9
+    let state = createEnsemble(TEXT, SPANS);
+    for (let roundIndex = 1; roundIndex <= 3; roundIndex += 1) {
+      const result = round(state, [
+        delta({
+          id: `bad_${roundIndex}`,
+          round: roundIndex,
+          ops: [{ kind: 'replace', span: [0, 4], text }],
+        }),
+      ]);
+      assert.equal(result.stats.commits, 0);
+      assert.equal(result.stats.gateReasons.degenerate, 1);
+      assert.equal(result.stats.commitReason, undefined);
+      state = result.state;
+    }
+
+    const fallback = round(state, [
+      delta({
+        id: 'bad_4',
+        round: 4,
+        ops: [{ kind: 'replace', span: [0, 4], text }],
+      }),
+    ]);
+    assert.equal(fallback.stats.commits, 1);
+    assert.equal(fallback.stats.commitReason, 'fallback-best');
+    assert.equal(fallback.stats.gateReasons['fallback-best'], 1);
+    assert.match(fallback.state.canvas.text, /^a,,,,,,,,,, と ____$/);
+
+    // 確定後は理由 'unchanged' / 'degenerate' のままで、再フォールバックしない。
+    assert.equal(round(fallback.state, []).stats.commits, 0);
+  });
+
   it('stalls after the patience window with no commits', () => {
     let state = createEnsemble(TEXT, SPANS);
     for (let roundIndex = 0; roundIndex < 3; roundIndex += 1) {

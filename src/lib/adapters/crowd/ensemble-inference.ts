@@ -375,6 +375,7 @@ export class EnsembleInference implements InferencePort {
         committed: stats.commits,
         agreement: stats.agreement,
         usedRounds: round,
+        ...(stats.commitReason ? { commitReason: stats.commitReason } : {}),
       },
     };
   }
