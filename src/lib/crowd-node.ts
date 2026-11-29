@@ -128,8 +128,13 @@ export function loadCrowdNodeModule(
   version: string = CROWD_NODE_VERSION,
 ): Promise<FlaxiaNodeModule> {
   if (!modulePromise) {
+    // Internal-test alpha: the versioned bundle path is immutable in Pages,
+    // so append a cache-buster to pick up the postbuild auto-preload patch
+    // even in browsers that already cached /crowd/v<version>-0/index.js.
     modulePromise = (
-      import(/* @vite-ignore */ crowdNodeEntry(version)) as Promise<FlaxiaNodeModule>
+      import(
+        /* @vite-ignore */ `${crowdNodeEntry(version)}?theia-alpha-no-auto-preload`
+      ) as Promise<FlaxiaNodeModule>
     ).then(async (mod) => {
       await mod.initFlaxiaNodeConsent();
       return mod;
