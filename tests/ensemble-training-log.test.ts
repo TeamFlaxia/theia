@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EnsembleInference } from '../src/lib/adapters/crowd/ensemble-inference.ts';
+import { BLOCK_TOKENS, EnsembleInference } from '../src/lib/adapters/crowd/ensemble-inference.ts';
 import type { StreamEvent } from '../src/lib/core/types.ts';
 import { createDeps } from '../src/lib/server/compose.ts';
 import { createInMemoryTrainingLog, type TrainingLogPort } from '../src/lib/server/training-log.ts';
@@ -11,18 +11,36 @@ function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200 });
 }
 
-function deltaFor(canvas: {
-  version: number;
-  spans: Array<{ start: number; end: number }>;
-}): unknown {
+/** SPEC T1: 1 位置につき 32 確率。先頭 5 要素が 'Crowd' の各トークン、残りは低確率の尾（合計 1）。 */
+const TOKEN_PROBS: number[] = [
+  ...Array.from({ length: 5 }, () => 0.1),
+  ...Array.from({ length: BLOCK_TOKENS - 5 }, () => 0.5 / (BLOCK_TOKENS - 5)),
+];
+/** 既定の gate (margin=0.05) を越えるだけの証拠を集めるための fan-out。 */
+const EXPERTS = ['code', 'code1', 'code2', 'code3', 'code4', 'code5', 'code6', 'code7'];
+
+function deltaFor(
+  canvas: {
+    version: number;
+    spans: Array<{ start: number; end: number }>;
+  },
+  index: number,
+): unknown {
   const span = canvas.spans[0];
   return {
-    id: 'd_log',
+    id: `d_log_${index}`,
     expert: 'code',
     baseVersion: canvas.version,
     round: 1,
     confidence: 0.9,
-    ops: [{ kind: 'replace', span: [span.start, span.end], text: 'Crowd', tokenProbs: [0.9] }],
+    ops: [
+      {
+        kind: 'replace',
+        span: [span.start, span.end],
+        text: 'Crowd',
+        tokenProbs: [...TOKEN_PROBS],
+      },
+    ],
   };
 }
 
@@ -43,14 +61,21 @@ async function collect(
 
 function adapterWith(log?: TrainingLogPort): EnsembleInference {
   let payload: Record<string, any> = {};
+  let submitted = 0;
+  const taskIndex = new Map<string, number>();
   const fetchImpl: FetchImpl = async (url, init) => {
     if (url.endsWith('/crowd/tasks')) {
       payload = (JSON.parse(String(init?.body)) as Record<string, any>).payload;
-      return json({ taskId: 'task_log' });
+      const index = submitted++;
+      const taskId = `task_log_${index}`;
+      taskIndex.set(taskId, index);
+      return json({ taskId });
     }
+    const taskId = decodeURIComponent(url.slice(url.lastIndexOf('/') + 1));
+    const index = taskIndex.get(taskId) ?? 0;
     return json({
       status: 'done',
-      result: { deltas: payload.round === 1 ? [deltaFor(payload.canvas)] : [] },
+      result: { deltas: payload.round === 1 ? [deltaFor(payload.canvas, index)] : [] },
     });
   };
   return new EnsembleInference({
@@ -59,8 +84,11 @@ function adapterWith(log?: TrainingLogPort): EnsembleInference {
     fetchImpl: fetchImpl as never,
     pollIntervalMs: 1,
     maxRounds: 2,
-    experts: ['code'],
-    draft: { text: 'A ____', spans: [{ id: 's1', start: 2, end: 6 }] },
+    experts: EXPERTS,
+    draft: {
+      text: `A ${'_'.repeat(BLOCK_TOKENS)}`,
+      spans: [{ id: 's1', start: 2, end: 2 + BLOCK_TOKENS }],
+    },
     ...(log ? { trainingLog: log } : {}),
   });
 }
@@ -91,7 +119,11 @@ describe('EnsembleInference training-log hook', () => {
     assert.equal(entries[0].canvasVersion, 0);
     assert.equal(entries[0].expert, 'code');
     assert.equal(entries[0].confidence, 0.9);
-    assert.deepEqual(entries[0].tokenProbs, [0.9]);
+    assert.equal(entries[0].tokenProbs.length, BLOCK_TOKENS);
+    assert.ok(
+      Math.abs(entries[0].tokenProbs.reduce((sum, probability) => sum + probability, 0) - 1) < 1e-9,
+    );
+    assert.deepEqual(entries[0].tokenProbs, TOKEN_PROBS);
     assert.equal(entries[0].committedText, 'Crowd');
     assert.ok(entries[0].margin > 0);
     assert.ok(entries[0].support >= 1);
