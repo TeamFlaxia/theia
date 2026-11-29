@@ -25,13 +25,14 @@ function deltaFor(
     spans: Array<{ start: number; end: number }>;
   },
   index: number,
+  round: number,
 ): unknown {
   const span = canvas.spans[0];
   return {
     id: `d_log_${index}`,
     expert: 'code',
     baseVersion: canvas.version,
-    round: 1,
+    round,
     confidence: 0.9,
     ops: [
       {
@@ -73,9 +74,13 @@ function adapterWith(log?: TrainingLogPort): EnsembleInference {
     }
     const taskId = decodeURIComponent(url.slice(url.lastIndexOf('/') + 1));
     const index = taskIndex.get(taskId) ?? 0;
+    // shouldStop() enforces MIN_ROUNDS (>= 4), so every round needs valid
+    // 32-token evidence; otherwise later rounds look like crowd_unavailable.
+    // Rounds after the commit are rejected as locked, which keeps the single
+    // committed-span log entry and the original stream events intact.
     return json({
       status: 'done',
-      result: { deltas: payload.round === 1 ? [deltaFor(payload.canvas, index)] : [] },
+      result: { deltas: [deltaFor(payload.canvas, index, payload.round)] },
     });
   };
   return new EnsembleInference({
