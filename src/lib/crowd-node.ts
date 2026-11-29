@@ -99,6 +99,8 @@ export interface CrowdNodeController {
   stop(): void;
   isRunning(): boolean;
   getConsentState(): CrowdConsentState;
+  /** 同意済みノードのワーカーに Theia ベースモデルを先読みさせる。 */
+  preloadAiModel(request: { task: 'theia-inference' }): Promise<void>;
 }
 
 /** バージョン付きバンドルの最小限の型（SDK 型への依存を避ける）。 */
@@ -143,6 +145,32 @@ export function loadCrowdNodeModule(
   return modulePromise;
 }
 
+/** 同意バナーの結果を待つ間隔と、先読みを諦めるまでの上限。 */
+const CONSENT_WAIT_MS = 500;
+const CONSENT_WAIT_DEADLINE_MS = 10 * 60 * 1000;
+
+/**
+ * 同意が確定し、ノードが起動したら Theia のベースモデル（約 342MB）を
+ * ワーカーに先読みしておく。チャットの ensemble 要求が届いてから読み込むと
+ * 8 ノードすべてが 50〜59 秒のコールドロードで待たされるため。
+ *
+ * SDK の PLaMO 自動 ai-preload は有効にしない（postbuild で無効化済み）。
+ * ここでは `theia-inference` のベースだけを対象にする。
+ */
+async function warmTheiaBaseModel(node: CrowdNodeController): Promise<void> {
+  if (typeof node.preloadAiModel !== 'function') return;
+  const deadline = Date.now() + CONSENT_WAIT_DEADLINE_MS;
+  while (node.getConsentState() !== 'granted' || !node.isRunning()) {
+    if (node.getConsentState() === 'denied' || Date.now() >= deadline) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, CONSENT_WAIT_MS));
+  }
+  try {
+    await node.preloadAiModel({ task: 'theia-inference' });
+  } catch {
+    // 先読みは最適化なので、失敗しても実要求時のオンデマンド読み込みに任せる。
+  }
+}
+
 /**
  * ブラウザだけでノードを初期化する。同意が未決定なら SDK がバナーを
  * 表示し、訪問者が「同意して開始」を押した時点でノードが起動する。
@@ -163,6 +191,7 @@ export async function initCrowdNode(): Promise<CrowdNodeController | null> {
     theiaAdapterPins: CROWD_THEIA_ADAPTER_PINS,
   });
   controller = result && typeof result.getConsentState === 'function' ? result : null;
+  if (controller) void warmTheiaBaseModel(controller);
   return controller;
 }
 
