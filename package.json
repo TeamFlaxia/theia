@@ -24,7 +24,7 @@
     "offline:train": "node --experimental-strip-types scripts/offline-train.mjs"
   },
   "dependencies": {
-    "@flaxia/node": "file:vendor/flaxia-node-0.11.3.tgz"
+    "@flaxia/node": "file:vendor/flaxia-node-0.11.4.tgz"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.2",

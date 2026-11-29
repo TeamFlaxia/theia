@@ -126,9 +126,9 @@ Authorization: Bearer {CROWD_API_KEY}
     "messages": [...],
     "model": "qwen-dlm-4b",
     "phase": "generate",
-    "steps": 12,
-    "maxNewTokens": 48,
-    "maxSteps": 128
+    "steps": 8,
+    "maxNewTokens": 32,
+    "maxSteps": 64
   },
   "timeoutMs": 120000,
   "priority": 3
