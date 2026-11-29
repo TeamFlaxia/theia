@@ -89,6 +89,12 @@ jobs:
           printf '%s' '300000' | npx wrangler pages secret put THEIA_CROWD_FIRST_EVENT_MS --project-name theia
           printf '%s' '600000' | npx wrangler pages secret put THEIA_CROWD_TIMEOUT_MS --project-name theia
           printf '%s' 'https://theia-38k.pages.dev' | npx wrangler pages secret put THEIA_ALLOWED_ORIGIN --project-name theia
+          # Host-side 8-way ensemble over one 32-token canvas. Expert ids match
+          # the e0..e7 zero/no-op LoRA pins in model-dev/adapters.json.
+          printf '%s' '1' | npx wrangler pages secret put THEIA_ENSEMBLE --project-name theia
+          printf '%s' '1' | npx wrangler pages secret put THEIA_ENSEMBLE_SEND_EXPERT --project-name theia
+          printf '%s' 'e0,e1,e2,e3,e4,e5,e6,e7' | npx wrangler pages secret put THEIA_ENSEMBLE_EXPERTS --project-name theia
+          printf '%s' '64' | npx wrangler pages secret put THEIA_ENSEMBLE_MAX_ROUNDS --project-name theia
           echo "crowd_runtime_configured"
 
       - name: Deploy to Cloudflare Pages

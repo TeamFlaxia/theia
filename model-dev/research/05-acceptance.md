@@ -4,12 +4,13 @@
 
 **go（本格リリース）**: 以下すべてを満たす
 - [x] 実 base + 実 LoRA GGUF が存在し、`THEIA_LORA_ADAPTERS` に実 pin が設定されている
-  （base は `fd3fb197…`、LoRA は `148a0139…`。LoRA 重みはゼロの no-op）
+  （base は `fd3fb197…`、LoRA は `0573fcc9…` の `theia-e0..e7-zero-f32.gguf`。
+  LoRA 重みはゼロの no-op）
 - [ ] 2 ノード以上で 2 expert の delta が同じ canvas version に集まり commit する（E2E ログ）
 - [ ] 同一入力の 2 回再生が一致（T3）
 - [ ] 片 expert 停止でも他 expert で継続（allSettled）
 - [ ] 全失敗時に `crowd_unavailable` エラーを返し（demo 出力なし）、health が degraded を反映
-- [x] `G0` の SHA 実ファイル照合が通る（base 342,059,424 bytes / LoRA 3 件、
+- [x] `G0` の SHA 実ファイル照合が通る（base 342,059,424 bytes / LoRA 8 件、
   HF 実ダウンロードで検証済み。その他の C/T/G ゲートは未計測）
 - [ ] C1–C7 / T1–T6 / G1–G6 が実モデルで通る（定義だけでない）
 - [ ] 学習データの opt-in / 保持期間が文書化

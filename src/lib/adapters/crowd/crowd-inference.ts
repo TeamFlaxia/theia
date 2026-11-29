@@ -406,12 +406,13 @@ export class CrowdInference implements InferencePort {
       messages: request.messages,
       model,
       phase: 'generate',
-      // 通常チャット向けの既定の生成予算。32 トークンのブロックを左から処理し、
-      // 1 forward につき 1 トークンを確定する。steps はブロック内の forward 上限、
-      // maxSteps は全体の forward 予算。
-      steps: 8,
-      maxNewTokens: 32,
-      maxSteps: clampMaxSteps(request.maxSteps) ?? 64,
+      // 通常チャット向けの既定の生成予算。32 トークンのブロックを 2 ブロック
+      // （64 トークン）まで左から処理し、1 forward につき 1 トークンを確定する。
+      // steps はブロック内の forward 上限（ブロック全体）、maxSteps は 2 ブロック
+      // 分の全体の forward 予算。request.maxSteps の明示指定は維持する。
+      steps: 32,
+      maxNewTokens: 64,
+      maxSteps: clampMaxSteps(request.maxSteps) ?? 128,
     };
 
     let submitted: { taskIds: string[]; subscribeToken?: string };
@@ -489,7 +490,7 @@ export class CrowdInference implements InferencePort {
     yield {
       type: 'done',
       usage: {
-        steps: nodeSteps ?? clampMaxSteps(request.maxSteps) ?? 64,
+        steps: nodeSteps ?? clampMaxSteps(request.maxSteps) ?? 128,
         tokens: generatedTokens,
       },
     };
