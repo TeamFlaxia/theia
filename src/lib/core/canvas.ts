@@ -225,6 +225,7 @@ export interface CommitDecision {
 export function commitSpans(
   canvas: CanvasState,
   decisions: readonly CommitDecision[],
+  options: { keepOpen?: boolean } = {},
 ): CanvasState {
   if (decisions.length === 0) return canvas;
   const byId = new Map(decisions.map((decision) => [decision.span.id, decision]));
@@ -240,7 +241,10 @@ export function commitSpans(
     text += replacement;
     const end = text.length;
     const committed = decision ? decision.text : span.committed;
-    const open = decision ? false : span.open;
+    // Internal-test alpha: a committed slot may stay open so later rounds in
+    // the same request receive an editable snapshot and keep proposing. The
+    // text/version still advance; only the open flag is retained.
+    const open = decision ? options.keepOpen === true : span.open;
     const revisionCount = decision ? (span.open ? 0 : span.revisionCount + 1) : span.revisionCount;
     // Keep only the winning candidate so a later revision is judged against the
     // current text, not against the pre-commit pool.

@@ -50,6 +50,12 @@ export interface EnsembleConfig extends GateConfig, StopConfig {
   decay: number;
   /** Hard cap on one delta's evidence weight. */
   maxWeight: number;
+  /**
+   * Internal-test alpha: keep a committed span open so later rounds of the
+   * same request can revise it. Default false preserves v1 commit-once
+   * behaviour. This is a local host flag; the delta wire format is unchanged.
+   */
+  keepSpansOpen?: boolean;
 }
 
 export const DEFAULT_ENSEMBLE: EnsembleConfig = {
@@ -468,11 +474,16 @@ export function reduceRound(
     }
   }
 
-  const nextCanvas = commitSpans(canvas, decisions);
+  const nextCanvas = commitSpans(canvas, decisions, {
+    keepOpen: config.keepSpansOpen === true,
+  });
   stats.commits = decisions.length;
   stats.churn = stats.revisions;
   stats.openSpans = openSpanCount(nextCanvas);
-  stats.committedSpans = nextCanvas.spans.length - stats.openSpans;
+  // A span that received committed text counts as committed even when it stays
+  // open for revision (internal-test alpha), so the wire meta keeps reporting
+  // the same "committed" number as the commit-once path.
+  stats.committedSpans = nextCanvas.spans.filter((span) => span.committed.length > 0).length;
   stats.coverage = coverage(nextCanvas);
   stats.agreement = agreement(nextCanvas);
 

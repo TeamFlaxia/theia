@@ -115,7 +115,17 @@ describe('EnsembleInference request canvas', () => {
         seen.push((JSON.parse(String(init?.body)) as { payload: Payload }).payload);
         return json({ taskId: 'task_draft' });
       }
-      return json({ status: 'done', result: { deltas: [] } });
+      const canvas = seen.at(-1)!.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [delta('d_draft', 'base', canvas.version, 1, [span.start, span.end], CROWD)],
+        },
+      });
     };
     const adapter = new EnsembleInference({
       baseUrl: 'https://crowd.example.com',
@@ -125,7 +135,8 @@ describe('EnsembleInference request canvas', () => {
       maxRounds: 1,
       experts: ['base'],
     });
-    await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+    const events = await collect(adapter);
+    assert.equal(events.at(-1)?.type, 'done');
     assert.equal(seen.length, 1);
     assert.equal(seen[0].round, 1);
     assert.equal(seen[0].canvas.version, 0);
@@ -291,6 +302,121 @@ describe('EnsembleInference 8-way fan-out', () => {
     assert.equal(metas.at(-1)?.meta.stats?.committed, 0);
   });
 
+  it('keeps the span open and revisable across multiple rounds', async () => {
+    const rounds = 6;
+    const texts = Array.from({ length: rounds }, (_unused, index) =>
+      `WORD${index + 1}`.padEnd(BLOCK_TOKENS, '_'),
+    );
+    const payloads: Payload[] = [];
+    const tasks = new Map<string, Payload>();
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        const payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        payloads.push(payload);
+        const taskId = `task_${payload.expert}_${payload.round}`;
+        tasks.set(taskId, payload);
+        return json({ taskId });
+      }
+      const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
+      const payload = tasks.get(taskId)!;
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number; open: boolean }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(
+              `d_${payload.expert}_${payload.round}`,
+              payload.expert,
+              canvas.version,
+              payload.round,
+              [span.start, span.end],
+              texts[payload.round - 1],
+            ),
+          ],
+        },
+      });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      sendExpert: true,
+      experts: [...DEFAULT_EXPERTS],
+      maxRounds: rounds,
+    });
+    const events = await collect(adapter);
+    assert.equal(payloads.length, rounds * DEFAULT_EXPERTS.length);
+    for (let round = 1; round <= rounds; round += 1) {
+      const payloadsForRound = payloads.slice((round - 1) * 8, round * 8);
+      const canvas = payloadsForRound[0].canvas as {
+        version: number;
+        text: string;
+        spans: Array<{ start: number; end: number; open: boolean }>;
+      };
+      // コミット済みでも span は open のまま。round 2..N も編集可能。
+      assert.equal(canvas.spans[0].open, true, `round ${round} span must stay open`);
+      assert.equal(canvas.version, round - 1);
+      for (const payload of payloadsForRound) {
+        assert.equal(payload.round, round);
+        assert.deepEqual(payload.canvas, canvas);
+      }
+    }
+    // 全ラウンドで delta が届き、毎ラウンド version / round が進む。
+    const metas = events.filter(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.equal(metas.at(-1)?.meta.stats?.usedRounds, rounds);
+    assert.equal(tokensOf(events), texts.join(''));
+    assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  it('retries empty rounds and finishes with done instead of crowd_unavailable', async () => {
+    const payloads: Payload[] = [];
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        payloads.push((JSON.parse(String(init?.body)) as { payload: Payload }).payload);
+        return json({ taskId: `task_${payloads.length}` });
+      }
+      // 最初の 2 ラウンドは delta なし。以降は有効な提案を返す。
+      const round = payloads.at(-1)!.round;
+      if (round <= 2) return json({ status: 'done', result: { deltas: [] } });
+      const canvas = payloads.at(-1)!.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(`d_${round}`, 'base', canvas.version, round, [span.start, span.end], CROWD),
+          ],
+        },
+      });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      experts: ['base'],
+      maxRounds: MIN_ROUNDS,
+    });
+    const events = await collect(adapter);
+    assert.equal(events.at(-1)?.type, 'done');
+    assert.equal(tokensOf(events), CROWD);
+    const metas = events.filter(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.equal(metas.at(-1)?.meta.stats?.usedRounds, MIN_ROUNDS);
+    assert.equal(payloads.length, MIN_ROUNDS);
+  });
+
   it('is deterministic regardless of task completion order', async () => {
     const payloads: Payload[] = [];
     const tasks = new Map<string, Payload>();
@@ -378,8 +504,17 @@ describe('EnsembleInference 8-way fan-out', () => {
         fetchImpl: fetchImpl as never,
         pollIntervalMs: 1,
         experts: ['e0'],
+        maxRounds: MIN_ROUNDS,
       });
-      await assert.rejects(() => collect(adapter), /crowd_unavailable/);
+      // 不正な delta は受理されないが、error ではなく graceful に done になる。
+      const events = await collect(adapter);
+      assert.equal(events.at(-1)?.type, 'done');
+      assert.equal(tokensOf(events), '');
+      const firstMeta = events.find(
+        (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+      );
+      assert.ok(firstMeta?.meta.stats);
+      assert.equal(firstMeta.meta.stats.committed, 0);
     }
   });
 

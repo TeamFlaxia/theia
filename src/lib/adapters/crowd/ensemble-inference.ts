@@ -1,4 +1,4 @@
-import { MAX_WIRE_CANVAS_CHARS, snapshot } from '../../core/canvas.ts';
+import { MAX_WIRE_CANVAS_CHARS, projectSpan, snapshot } from '../../core/canvas.ts';
 import { DEFAULT_STOP } from '../../core/convergence.ts';
 import { chunkText } from '../../core/demo.ts';
 import {
@@ -22,8 +22,10 @@ export interface DraftCanvas {
 
 /** 1 ブロックのトークン数。expert は position ごとに 32 確率を返す（SPEC T1）。 */
 export const BLOCK_TOKENS = 32;
+/** fan-out の最大ラウンド数（THEIA_ENSEMBLE_MAX_ROUNDS の上限）。 */
+export const MAX_ROUNDS = 64;
 /** fan-out の既定ラウンド数（THEIA_ENSEMBLE_MAX_ROUNDS の上限）。 */
-export const DEFAULT_MAX_ROUNDS = 64;
+export const DEFAULT_MAX_ROUNDS = MAX_ROUNDS;
 /** 収束判定より前に必ず回すラウンド数（aggregate 側の既定と同一）。 */
 export const MIN_ROUNDS = DEFAULT_STOP.minStopRounds;
 /** 1 forward で 1 位置だけを denoise する。 */
@@ -183,7 +185,9 @@ export class EnsembleInference implements InferencePort {
     if (options.draft && options.draft.text.length > MAX_WIRE_CANVAS_CHARS)
       throw new Error('draft_canvas_too_large');
     this.draft = options.draft;
-    this.maxRounds = positiveOr(options.maxRounds, DEFAULT_MAX_ROUNDS);
+    // 上限はハードキャップ。下限は config.minStopRounds（>= MIN_ROUNDS）が
+    // shouldStop を抑制することで守る（テスト用小さな maxRounds も尊重する）。
+    this.maxRounds = Math.min(positiveOr(options.maxRounds, DEFAULT_MAX_ROUNDS), MAX_ROUNDS);
     this.steps = positiveOr(options.steps, DEFAULT_STEPS);
     this.pollIntervalMs = positiveOr(options.pollIntervalMs, 25);
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
@@ -192,9 +196,14 @@ export class EnsembleInference implements InferencePort {
       positiveOr(options.firstEventTimeoutMs, DEFAULT_FIRST_EVENT_TIMEOUT_MS),
     );
     // 早期収束（特に全 expert が no-op で一致する場合）を 1 ラウンドで止めない。
+    // Internal-test alpha: 1 リクエスト内の span はコミット後も open/revisable に
+    // 保ち、round 2..N でも expert が提案できるようにする。あくまで host 側の
+    // ローカルフラグで、外部向け wire contract は replace のみのまま変えない。
     this.config = {
       ...options.config,
       minStopRounds: Math.max(options.config?.minStopRounds ?? MIN_ROUNDS, MIN_ROUNDS),
+      allowRevisions: true,
+      keepSpansOpen: true,
     };
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.trainingLog = options.trainingLog;
@@ -307,14 +316,19 @@ export class EnsembleInference implements InferencePort {
           const guard = requestGuard(signal, deadline);
           try {
             const read = await readTextBounded(response.body, MAX_RESPONSE_BYTES, guard.promise);
-            if (!read.ok) return [];
+            // 読み取り上限/不正なボディは network/payload 障害なので crowd_unavailable にする。
+            // 「このラウンドに delta が無い」とは区別する。
+            if (!read.ok) throw new Error('crowd_unavailable');
             task = JSON.parse(read.text) as TaskRecord;
           } finally {
             guard.clear();
           }
         }
       } catch {
-        return [];
+        // fetch 例外 / 不正ボディは network 障害。空の成功に変換せず fail にする。
+        // abort だけは stream 側の正常終了として扱う。
+        if (signal.aborted) return [];
+        throw new Error('crowd_unavailable');
       } finally {
         timed.clear();
       }
@@ -451,16 +465,9 @@ export class EnsembleInference implements InferencePort {
         merge: {},
         config: this.config,
       });
-      if (
-        batches.every((batch) => batch.length === 0) ||
-        result.stats.received === 0 ||
-        (result.stats.rejectedInvalid > 0 &&
-          result.stats.applied === 0 &&
-          result.stats.commits === 0)
-      ) {
-        // 有効な証拠が 1 つもなければ、空の成功や demo 退避ではなく失敗にする。
-        throw new Error('crowd_unavailable');
-      }
+      // このラウンドに delta が無くても即失敗にしない。span が open/revisable な
+      // ので次のラウンドで再度提案を待ち、予算切れなら最後に graceful に確定する。
+      // crowd_unavailable は上流の submit / network / deadline 失敗だけに限定する。
       state = result.state;
       // 観測だけ行う。ログ書き込みの失敗も推論結果に影響させない。
       if (this.trainingLog && result.commits.length > 0) {
@@ -503,6 +510,20 @@ export class EnsembleInference implements InferencePort {
     }
 
     if (signal.aborted) return;
+    // Graceful finalization: どのラウンドも確定に至らず open span が残った場合、
+    // その時点の最良候補を current canvas text として出力し、error ではなく done にする。
+    if (totalTokens === 0) {
+      for (const span of state.canvas.spans) {
+        if (!span.open) continue;
+        const best = projectSpan(span).candidate;
+        if (!best?.text) continue;
+        for (const chunk of chunkText(best.text)) {
+          if (signal.aborted) return;
+          yield { type: 'token', token: chunk };
+        }
+        totalTokens += Array.from(best.text).length;
+      }
+    }
     yield { type: 'done', usage: { steps: totalForwards, tokens: totalTokens } };
   }
 }
