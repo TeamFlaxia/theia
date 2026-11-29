@@ -468,16 +468,82 @@ describe('ensemble rounds', () => {
 
   it('reports coverage, agreement, and completion', () => {
     const state = createEnsemble(TEXT, SPANS);
-    const result = round(state, [
-      delta({ id: 'a', expert: 'code', ops: [{ kind: 'replace', span: [0, 4], text: 'alpha' }] }),
-      delta({ id: 'b', expert: 'math', ops: [{ kind: 'replace', span: [7, 11], text: 'beta' }] }),
-    ]);
+    const result = round(
+      state,
+      [
+        delta({
+          id: 'a',
+          expert: 'code',
+          ops: [{ kind: 'replace', span: [0, 4], text: 'alpha beta' }],
+        }),
+        delta({
+          id: 'b',
+          expert: 'math',
+          ops: [{ kind: 'replace', span: [7, 11], text: 'gamma delta' }],
+        }),
+      ],
+      { minStopRounds: 1 },
+    );
     assert.equal(result.stats.commits, 2);
     assert.equal(result.stats.coverage, 1);
     assert.equal(result.stats.openSpans, 0);
     assert.equal(result.stats.stopped, 'complete');
     assert.equal(coverage(result.state.canvas), 1);
     assert.ok(agreement(result.state.canvas) > 0);
+  });
+
+  it('runs at least four rounds before declaring completion', () => {
+    let state = createEnsemble(TEXT, SPANS);
+    for (let roundIndex = 1; roundIndex <= 3; roundIndex += 1) {
+      const result = round(
+        state,
+        roundIndex === 1
+          ? [
+              delta({
+                id: 'a',
+                expert: 'code',
+                ops: [{ kind: 'replace', span: [0, 4], text: 'alpha beta gamma' }],
+              }),
+              delta({
+                id: 'b',
+                expert: 'math',
+                ops: [{ kind: 'replace', span: [7, 11], text: 'delta epsilon' }],
+              }),
+            ]
+          : [],
+      );
+      assert.equal(result.stats.stopped, null);
+      state = result.state;
+    }
+    assert.equal(round(state, []).stats.stopped, 'complete');
+  });
+
+  it('rejects degenerate commits and lets a later round use the updated canvas', () => {
+    const first = round(createEnsemble(TEXT, SPANS), [
+      delta({
+        id: 'a',
+        expert: 'code',
+        ops: [{ kind: 'replace', span: [0, 4], text: ',,,,,,,,,' }],
+      }),
+    ]);
+    assert.equal(first.stats.gateReasons.degenerate, 1);
+    assert.equal(first.stats.commits, 0);
+    assert.equal(first.stats.openSpans, 2);
+
+    const span = first.state.canvas.spans[0];
+    const second = round(first.state, [
+      delta({
+        id: 'b',
+        expert: 'math',
+        round: 2,
+        baseVersion: first.state.canvas.version,
+        ops: [{ kind: 'replace', span: [span.start, span.end], text: 'real text' }],
+      }),
+    ]);
+    assert.equal(first.state.canvas.version, 0);
+    assert.equal(second.stats.commits, 1);
+    assert.equal(second.state.canvas.version, 1);
+    assert.match(second.state.canvas.text, /^real text と ____$/);
   });
 
   it('stalls after the patience window with no commits', () => {
@@ -794,7 +860,7 @@ describe('ensemble hardening', () => {
 
   it('completes an empty canvas even when revisions are enabled', () => {
     const result = reduceRound(createEnsemble('', []), [], {
-      config: config({ allowRevisions: true }),
+      config: config({ allowRevisions: true, minStopRounds: 1 }),
     });
     assert.equal(result.stats.stopped, 'complete');
   });

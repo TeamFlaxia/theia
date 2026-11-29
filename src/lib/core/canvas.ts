@@ -179,9 +179,17 @@ function compareCandidates(a: Candidate, b: Candidate): number {
   return a.text < b.text ? -1 : a.text > b.text ? 1 : 0;
 }
 
-/** Deterministic projection of one span's evidence. */
-export function projectSpan(span: SpanState): Projection {
-  const candidates = [...span.evidence.values()].sort(compareCandidates);
+/**
+ * Deterministic projection of one span's evidence.
+ *
+ * An optional `accept` predicate lets a caller (e.g. the commit gate) skip
+ * unacceptable candidates; the margin is then measured against the best
+ * acceptable runner-up.
+ */
+export function projectSpan(span: SpanState, accept?: (text: string) => boolean): Projection {
+  const candidates = [...span.evidence.values()]
+    .filter((candidate) => !accept || accept(candidate.text))
+    .sort(compareCandidates);
   const top = candidates[0] ?? null;
   const second = candidates[1];
   return {

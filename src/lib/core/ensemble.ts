@@ -474,6 +474,7 @@ export function reduceRound(
       noCommitStreak,
       allowRevisions: config.allowRevisions,
       spanCount: nextCanvas.spans.length,
+      committedText: committedTextOf(nextCanvas),
     },
     config,
   );
@@ -498,6 +499,14 @@ export function reduceRound(
   return { state: nextState, stats, commits };
 }
 
+/** Only committed text counts toward convergence; the prompt is not generated. */
+function committedTextOf(canvas: CanvasState): string {
+  return canvas.spans
+    .filter((span) => !span.open)
+    .map((span) => span.committed)
+    .join('');
+}
+
 export function isStopped(
   state: EnsembleState,
   config?: Partial<EnsembleConfig>,
@@ -510,6 +519,7 @@ export function isStopped(
       noCommitStreak: state.noCommitStreak,
       allowRevisions: resolved.allowRevisions,
       spanCount: state.canvas.spans.length,
+      committedText: committedTextOf(state.canvas),
     },
     resolved,
   );

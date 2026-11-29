@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_ROUNDS,
   draftFromRequest,
   EnsembleInference,
+  MIN_ROUNDS,
   TOP_K,
 } from '../src/lib/adapters/crowd/ensemble-inference.ts';
 import type { StreamEvent } from '../src/lib/core/types.ts';
@@ -191,32 +192,94 @@ describe('EnsembleInference 8-way fan-out', () => {
     });
     const events = await collect(adapter);
     assert.deepEqual(
-      payloads.map((payload) => payload.expert),
+      payloads.slice(0, 8).map((payload) => payload.expert),
       [...DEFAULT_EXPERTS],
     );
-    assert.equal(payloads.length, 8);
-    for (const payload of payloads) {
+    // 8 合一意でも最低 MIN_ROUNDS ラウンドは回す。
+    assert.equal(payloads.length, 8 * MIN_ROUNDS);
+    for (let index = 0; index < payloads.length; index += 1) {
+      const payload = payloads[index];
       assert.equal(payload.phase, 'denoise');
       assert.equal(payload.steps, 1);
       assert.equal(payload.topK, TOP_K);
-      assert.equal(payload.round, 1);
+      assert.equal(payload.round, Math.floor(index / 8) + 1);
+    }
+    // 2 ラウンド目以降はコミット済み canvas を version/round 付きで受け取る。
+    assert.equal(payloads[0].canvas.version, 0);
+    assert.equal(payloads[8].canvas.version, 1);
+    assert.ok(String(payloads[8].canvas.text).includes(CROWD));
+    for (const payload of payloads.slice(0, 8)) {
       assert.deepEqual(payload.canvas, payloads[0].canvas);
     }
     assert.equal(tokensOf(events), CROWD);
-    const meta = events.find(
+    const metas = events.filter(
       (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
     );
-    assert.deepEqual(meta?.meta.stats, {
+    assert.deepEqual(metas[0].meta.stats, {
       received: 8,
       applied: 8,
       committed: 1,
       agreement: 1,
       usedRounds: 1,
     });
+    assert.equal(metas.at(-1)?.meta.stats?.usedRounds, MIN_ROUNDS);
     assert.deepEqual(events.at(-1), {
       type: 'done',
-      usage: { steps: 8, tokens: BLOCK_TOKENS },
+      usage: { steps: 8 * MIN_ROUNDS, tokens: BLOCK_TOKENS },
     });
+  });
+
+  it('never commits comma-only output and still runs the minimum rounds', async () => {
+    const payloads: Payload[] = [];
+    const tasks = new Map<string, Payload>();
+    const commas = ','.repeat(BLOCK_TOKENS);
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        const payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        payloads.push(payload);
+        const taskId = `task_${payload.expert}`;
+        tasks.set(taskId, payload);
+        return json({ taskId });
+      }
+      const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
+      const payload = tasks.get(taskId)!;
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(
+              `d_${payload.expert}_${payload.round}`,
+              payload.expert,
+              canvas.version,
+              payload.round,
+              [span.start, span.end],
+              commas,
+            ),
+          ],
+        },
+      });
+    };
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fetchImpl as never,
+      pollIntervalMs: 1,
+      sendExpert: true,
+      experts: ['e0'],
+    });
+    const events = await collect(adapter);
+    assert.equal(payloads.length, MIN_ROUNDS);
+    assert.equal(tokensOf(events), '');
+    const metas = events.filter(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.equal(metas.at(-1)?.meta.stats?.committed, 0);
+    assert.equal(metas.at(-1)?.meta.stats?.usedRounds, MIN_ROUNDS);
   });
 
   it('is deterministic regardless of task completion order', async () => {
@@ -398,7 +461,7 @@ describe('EnsembleInference 8-way fan-out', () => {
       apiKey: 'k',
       fetchImpl: fetchImpl as never,
       pollIntervalMs: 1,
-      maxRounds: 2,
+      maxRounds: 1,
       experts: ['e0', 'e1'],
       sendExpert: true,
       draft: { text: `A ${'_'.repeat(BLOCK_TOKENS)}`, spans: [{ id: 's1', start: 2, end: 34 }] },

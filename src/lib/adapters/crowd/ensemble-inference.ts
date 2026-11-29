@@ -1,4 +1,5 @@
 import { MAX_WIRE_CANVAS_CHARS, snapshot } from '../../core/canvas.ts';
+import { DEFAULT_STOP } from '../../core/convergence.ts';
 import { chunkText } from '../../core/demo.ts';
 import {
   createEnsemble,
@@ -21,8 +22,10 @@ export interface DraftCanvas {
 
 /** 1 ブロックのトークン数。expert は position ごとに 32 確率を返す（SPEC T1）。 */
 export const BLOCK_TOKENS = 32;
-/** fan-out の既定ラウンド数。収束したら早期停止する。明示指定は常に尊重する。 */
+/** fan-out の既定ラウンド数（THEIA_ENSEMBLE_MAX_ROUNDS の上限）。 */
 export const DEFAULT_MAX_ROUNDS = 64;
+/** 収束判定より前に必ず回すラウンド数（aggregate 側の既定と同一）。 */
+export const MIN_ROUNDS = DEFAULT_STOP.minStopRounds;
 /** 1 forward で 1 位置だけを denoise する。 */
 export const DEFAULT_STEPS = 1;
 /** fan-out する expert 数（THEIA_ENSEMBLE_EXPERTS 未指定時の既定）。 */
@@ -188,7 +191,11 @@ export class EnsembleInference implements InferencePort {
       this.timeoutMs,
       positiveOr(options.firstEventTimeoutMs, DEFAULT_FIRST_EVENT_TIMEOUT_MS),
     );
-    this.config = options.config ?? {};
+    // 早期収束（特に全 expert が no-op で一致する場合）を 1 ラウンドで止めない。
+    this.config = {
+      ...options.config,
+      minStopRounds: Math.max(options.config?.minStopRounds ?? MIN_ROUNDS, MIN_ROUNDS),
+    };
     this.doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.trainingLog = options.trainingLog;
   }
@@ -490,10 +497,8 @@ export class EnsembleInference implements InferencePort {
         // SSE チャンク数ではなく、コミットされた実トークン数を報告する。
         totalTokens += Array.from(commit.text).length;
       }
-      // 全 expert が同じ token を選んだ（agreement=1）時も、それ以上回す意味はない。
-      if (result.stats.stopped || (result.stats.openSpans === 0 && result.stats.agreement >= 1)) {
-        break;
-      }
+      // 収束は reducer の停止判定だけが決める。agreement=1 でも最低ラウンド数は回す。
+      if (result.stats.stopped) break;
     }
 
     if (signal.aborted) return;
