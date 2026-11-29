@@ -24,7 +24,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: TeamFlaxia/friedflaxia
-          ref: main
+          # crowd が vendor する WASM と一致する commit に pin する（manifest.json の
+          # sourceCommit と同じ値。main の進展で E2E がずれるのを防ぐ）。
+          ref: c55746d78d6fa23a6840d8985127236f6c3e08c3
           path: friedflaxia
       - uses: dtolnay/rust-toolchain@stable
       - name: Test (cross-repo Rust CLI E2E must not be skipped)
