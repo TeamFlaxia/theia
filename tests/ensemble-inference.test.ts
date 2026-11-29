@@ -54,11 +54,17 @@ async function collect(
   return events;
 }
 
+/**
+ * store.svelte.ts と同じ取り扱い: snapshot 付き token は追記せず全文を置換する。
+ * 改訂ラウンドの古いテキストが残らないことを全テストで検証できるようにする。
+ */
 function tokensOf(events: readonly StreamEvent[]): string {
-  return events
-    .filter((event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token')
-    .map((event) => event.token)
-    .join('');
+  let text = '';
+  for (const event of events) {
+    if (event.type !== 'token') continue;
+    text = event.snapshot ?? text + event.token;
+  }
+  return text;
 }
 
 /** 毎ラウンド 1 つのデルタを返すが commit させない: ラウンド数だけを観測する fake。 */
@@ -371,8 +377,137 @@ describe('EnsembleInference 8-way fan-out', () => {
       (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
     );
     assert.equal(metas.at(-1)?.meta.stats?.usedRounds, rounds);
-    assert.equal(tokensOf(events), texts.join(''));
+    // delta は replace なので、改訂が重なっても表示されるのは最後の committed text だけ。
+    assert.equal(tokensOf(events), texts.at(-1));
+    const tokenEvents = events.filter(
+      (event): event is Extract<StreamEvent, { type: 'token' }> => event.type === 'token',
+    );
+    assert.ok(tokenEvents.length > 0);
+    // 各チャンクは「その時点の全文」を snapshot として運び、履歴を連結しない。
+    for (const event of tokenEvents) {
+      assert.ok(event.snapshot !== undefined, 'token must carry a replace snapshot');
+      assert.ok(
+        texts.some((text) => text.startsWith(event.snapshot!)),
+        'snapshot must be a prefix of the committed text, not a concatenation of rounds',
+      );
+    }
+    assert.equal(tokenEvents.at(-1)?.snapshot, texts.at(-1));
     assert.equal(events.at(-1)?.type, 'done');
+  });
+
+  /** 指定 expert の poll だけを壊す fake（'bad-body' は不正 JSON、'hang' は abort まで保留）。 */
+  function failingPollFetch(
+    failing: readonly string[],
+    mode: 'bad-body' | 'hang',
+  ): { fetchImpl: FetchImpl; payloads: Payload[] } {
+    const payloads: Payload[] = [];
+    const tasks = new Map<string, Payload>();
+    const fetchImpl: FetchImpl = async (url, init) => {
+      if (url.endsWith('/crowd/tasks')) {
+        const payload = (JSON.parse(String(init?.body)) as { payload: Payload }).payload;
+        payloads.push(payload);
+        const taskId = `task_${payload.expert}_${payload.round}`;
+        tasks.set(taskId, payload);
+        return json({ taskId });
+      }
+      const taskId = decodeURIComponent(url.split('/').at(-1) ?? '');
+      const payload = tasks.get(taskId)!;
+      if (failing.includes(String(payload.expert))) {
+        if (mode === 'bad-body') return new Response('not-json', { status: 200 });
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('aborted', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      const canvas = payload.canvas as {
+        version: number;
+        spans: Array<{ start: number; end: number }>;
+      };
+      const span = canvas.spans[0];
+      return json({
+        status: 'done',
+        result: {
+          deltas: [
+            delta(
+              `d_${taskId}`,
+              payload.expert,
+              canvas.version,
+              payload.round,
+              [span.start, span.end],
+              CROWD,
+            ),
+          ],
+        },
+      });
+    };
+    return { fetchImpl, payloads };
+  }
+
+  it('keeps the stream alive when 7 of 8 experts fail to poll and reports the failures', async () => {
+    const fake = failingPollFetch(['e7'], 'bad-body');
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fake.fetchImpl as never,
+      pollIntervalMs: 1,
+      sendExpert: true,
+      experts: [...DEFAULT_EXPERTS],
+      maxRounds: 1,
+    });
+    const events = await collect(adapter);
+    assert.equal(events.at(-1)?.type, 'done');
+    assert.equal(tokensOf(events), CROWD);
+    const meta = events.find(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.equal(meta?.meta.stats?.pollFailures, 1);
+    assert.equal(meta?.meta.stats?.received, 7);
+    assert.equal(fake.payloads.length, 8);
+    // steps は実際に dispatch した forward 数。poll が壊れても forward 自体は行われている。
+    assert.deepEqual(events.at(-1), {
+      type: 'done',
+      usage: { steps: 8, tokens: BLOCK_TOKENS },
+    });
+  });
+
+  it('tolerates a hanging expert without waiting past the round budget', async () => {
+    const fake = failingPollFetch(['e7'], 'hang');
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fake.fetchImpl as never,
+      pollIntervalMs: 1,
+      firstEventTimeoutMs: 30,
+      sendExpert: true,
+      experts: [...DEFAULT_EXPERTS],
+      maxRounds: 1,
+    });
+    const startedAt = performance.now();
+    const events = await collect(adapter);
+    assert.ok(performance.now() - startedAt < 500, 'one hang must not stall the request');
+    assert.equal(events.at(-1)?.type, 'done');
+    assert.equal(tokensOf(events), CROWD);
+    const meta = events.find(
+      (event): event is Extract<StreamEvent, { type: 'meta' }> => event.type === 'meta',
+    );
+    assert.equal(meta?.meta.stats?.pollFailures, 1);
+  });
+
+  it('throws crowd_unavailable when every expert poll fails', async () => {
+    const fake = failingPollFetch([...DEFAULT_EXPERTS], 'bad-body');
+    const adapter = new EnsembleInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'k',
+      fetchImpl: fake.fetchImpl as never,
+      pollIntervalMs: 1,
+      sendExpert: true,
+      experts: [...DEFAULT_EXPERTS],
+      maxRounds: 1,
+    });
+    await assert.rejects(() => collect(adapter), /crowd_unavailable/);
   });
 
   it('retries empty rounds and finishes with done instead of crowd_unavailable', async () => {

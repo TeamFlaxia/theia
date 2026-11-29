@@ -160,8 +160,10 @@ class ChatStore {
           onMeta: (meta) => {
             this.meta = meta;
           },
-          onToken: (token) => {
-            assistant.content += token;
+          onToken: (token, snapshot) => {
+            // delta は span の replace なので改訂は以前のテキストを捨てる。
+            // snapshot 付きのイベントは全置換、それ以外は従来どおり追記。
+            assistant.content = snapshot ?? assistant.content + token;
             this.conversations = [...this.conversations];
           },
           onDone: () => {

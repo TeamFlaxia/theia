@@ -98,6 +98,8 @@ export interface RoundStats {
   superseded: number;
   /** Valid commits dropped because they would exceed the canvas cap. */
   rejectedOversize: number;
+  /** Dispatched tasks whose poll failed this round (host-observed). */
+  pollFailures: number;
   duplicate: number;
   commits: number;
   revisions: number;
@@ -125,6 +127,8 @@ export interface ReduceOptions {
   expectedRound?: number;
   /** Host-stamped canvas version; rejects a node that did not see it. */
   expectedBaseVersion?: number;
+  /** Number of dispatched tasks whose poll failed; recorded for observability. */
+  pollFailures?: number;
   /** Node deltas must carry exactly this many token probabilities (SPEC T1). */
   expectedTokenCount?: number;
   /**
@@ -291,6 +295,7 @@ export function reduceRound(
     skippedZeroWeight: 0,
     superseded: 0,
     rejectedOversize: 0,
+    pollFailures: options.pollFailures ?? 0,
     duplicate: 0,
     commits: 0,
     revisions: 0,

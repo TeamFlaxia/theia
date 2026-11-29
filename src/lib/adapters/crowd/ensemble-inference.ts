@@ -390,6 +390,7 @@ export class EnsembleInference implements InferencePort {
         agreement: stats.agreement,
         usedRounds: round,
         ...(stats.commitReason ? { commitReason: stats.commitReason } : {}),
+        ...(stats.pollFailures > 0 ? { pollFailures: stats.pollFailures } : {}),
       },
     };
   }
@@ -442,7 +443,9 @@ export class EnsembleInference implements InferencePort {
       totalForwards += dispatched.length;
 
       // 各タスクの delta をそのタスクの expert に束縛し、なりすましを除く。
-      const batches = await Promise.all(
+      // 1 台の timeout / 不正ボディでリクエスト全体を落とさないよう allSettled で
+      // 成功した delta だけを畳み込み、失敗数を RoundStats に残す。
+      const batches = await Promise.allSettled(
         dispatched.map(async ({ id, expert }) => {
           const deltas = await this.poll(id, signal, roundDeadline);
           // payload に expert を載せない場合も host が task の id をスタンプし、
@@ -453,13 +456,21 @@ export class EnsembleInference implements InferencePort {
         }),
       );
       if (signal.aborted) return;
-      const bound = batches.flat();
+      const bound: unknown[] = [];
+      let pollFailures = 0;
+      for (const batch of batches) {
+        if (batch.status === 'fulfilled') bound.push(...batch.value);
+        else pollFailures += 1;
+      }
+      // 全員が失敗した時だけ Crowd が利用不可だったとみなす。
+      if (pollFailures === dispatched.length) throw new Error('crowd_unavailable');
 
       const result = reduceRound(state, bound, {
         round,
         expectedRound: round,
         expectedBaseVersion: snap.version,
         allowedExperts: dispatched.map((entry) => entry.expert),
+        pollFailures,
         // SPEC T1: node は 32 位置分の tokenProbs を返さなければならない。
         expectedTokenCount: BLOCK_TOKENS,
         merge: {},
@@ -498,12 +509,17 @@ export class EnsembleInference implements InferencePort {
       };
 
       for (const commit of result.commits) {
-        for (const chunk of chunkText(commit.text)) {
-          if (signal.aborted) return;
-          yield { type: 'token', token: chunk };
-        }
         // SSE チャンク数ではなく、コミットされた実トークン数を報告する。
         totalTokens += Array.from(commit.text).length;
+      }
+      if (result.commits.length > 0) {
+        // delta は span の replace。commit ごとに text を追記すると改訂時に古い
+        // テキストが残るので、canvas の committed text 全体を snapshot として流す。
+        const committed = state.canvas.spans.map((span) => span.committed).join('');
+        for (const chunk of snapshotChunks(committed)) {
+          if (signal.aborted) return;
+          yield { type: 'token', token: chunk.token, snapshot: chunk.snapshot };
+        }
       }
       // 収束は reducer の停止判定だけが決める。agreement=1 でも最低ラウンド数は回す。
       if (result.stats.stopped) break;
@@ -513,19 +529,28 @@ export class EnsembleInference implements InferencePort {
     // Graceful finalization: どのラウンドも確定に至らず open span が残った場合、
     // その時点の最良候補を current canvas text として出力し、error ではなく done にする。
     if (totalTokens === 0) {
-      for (const span of state.canvas.spans) {
-        if (!span.open) continue;
-        const best = projectSpan(span).candidate;
-        if (!best?.text) continue;
-        for (const chunk of chunkText(best.text)) {
-          if (signal.aborted) return;
-          yield { type: 'token', token: chunk };
-        }
-        totalTokens += Array.from(best.text).length;
+      const pending = state.canvas.spans
+        .filter((span) => span.open)
+        .map((span) => projectSpan(span).candidate?.text ?? '')
+        .filter((text) => text.length > 0)
+        .join('');
+      for (const chunk of snapshotChunks(pending)) {
+        if (signal.aborted) return;
+        yield { type: 'token', token: chunk.token, snapshot: chunk.snapshot };
       }
+      totalTokens += Array.from(pending).length;
     }
     yield { type: 'done', usage: { steps: totalForwards, tokens: totalTokens } };
   }
+}
+
+/** 各チャンクに「ここまでの全文」を添付し、受け側が追記ではなく置換できるようにする。 */
+function snapshotChunks(text: string): Array<{ token: string; snapshot: string }> {
+  let snapshot = '';
+  return chunkText(text).map((token) => {
+    snapshot += token;
+    return { token, snapshot };
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

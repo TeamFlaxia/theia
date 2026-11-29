@@ -42,6 +42,7 @@ function stats(overrides: Partial<RoundStats> = {}): RoundStats {
     skippedZeroWeight: 0,
     superseded: 1,
     rejectedOversize: 0,
+    pollFailures: 0,
     duplicate: 0,
     commits: 1,
     revisions: 0,

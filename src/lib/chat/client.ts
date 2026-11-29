@@ -2,7 +2,7 @@ import type { ChatMessage, StreamEvent } from '../core/types.ts';
 
 export interface StreamHandlers {
   onMeta: (meta: Extract<StreamEvent, { type: 'meta' }>['meta']) => void;
-  onToken: (token: string) => void;
+  onToken: (token: string, snapshot?: string) => void;
   onDone: (usage?: { steps: number; tokens: number }) => void;
   onError: (message: string) => void;
 }
@@ -13,7 +13,7 @@ function dispatch(event: StreamEvent, handlers: StreamHandlers): void {
       handlers.onMeta(event.meta);
       break;
     case 'token':
-      handlers.onToken(event.token);
+      handlers.onToken(event.token, event.snapshot);
       break;
     case 'done':
       handlers.onDone(event.usage);

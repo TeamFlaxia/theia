@@ -69,6 +69,8 @@ export interface SwarmMeta {
     usedRounds: number;
     /** Present only when a commit used the last-resort 'fallback-best' path. */
     commitReason?: string;
+    /** Dispatched tasks whose poll failed this round (present when > 0). */
+    pollFailures?: number;
   };
   /** 実エンジンに未接続であることの明示など。 */
   notice?: string;
@@ -133,6 +135,15 @@ export interface TheiaDelta {
 
 export type StreamEvent =
   | { type: 'meta'; meta: SwarmMeta }
-  | { type: 'token'; token: string }
+  | {
+      type: 'token';
+      token: string;
+      /**
+       * Full text to display after this chunk. When present the client must set
+       * (not append) the message content: a span `replace` revision supersedes
+       * earlier text instead of concatenating with it.
+       */
+      snapshot?: string;
+    }
   | { type: 'done'; usage?: { steps: number; tokens: number } }
   | { type: 'error'; message: string };
