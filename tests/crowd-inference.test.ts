@@ -287,6 +287,56 @@ describe('CrowdInference terminal errors', () => {
   });
 });
 
+describe('CrowdInference usage reporting', () => {
+  it('reports the node result steps instead of the request max Steps', async () => {
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_usage' });
+      return json({
+        status: 'done',
+        result: { output: 'hello world', steps: 5, tokenCount: 7 },
+      });
+    };
+    const events = await collect(adapter(fetchImpl));
+    const done = events.at(-1);
+    assert.equal(done?.type, 'done');
+    if (done?.type !== 'done') return;
+    assert.equal(done.usage?.steps, 5);
+    assert.equal(done.usage?.tokens, 7);
+  });
+
+  it('falls back to the SSE chunk count for tokens when the node omits a token count', async () => {
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_usage_chunks' });
+      return json({ status: 'done', result: { output: 'hello world', steps: 3 } });
+    };
+    const events = await collect(adapter(fetchImpl));
+    const emitted = events.filter((event) => event.type === 'token').length;
+    const done = events.at(-1);
+    assert.equal(done?.type, 'done');
+    if (done?.type !== 'done') return;
+    assert.equal(done.usage?.steps, 3);
+    assert.equal(done.usage?.tokens, emitted);
+  });
+
+  it('keeps an explicit maxSteps override as the fallback when the result has no steps', async () => {
+    const fetchImpl: FetchImpl = async (url) => {
+      if (url.endsWith('/crowd/tasks')) return json({ taskId: 'task_usage_override' });
+      return json({ status: 'done', result: { output: 'ok' } });
+    };
+    const events: StreamEvent[] = [];
+    for await (const event of adapter(fetchImpl).stream(
+      { ...request, maxSteps: 32 },
+      new AbortController().signal,
+    )) {
+      events.push(event);
+    }
+    assert.equal(events.at(-1)?.type, 'done');
+    const done = events.at(-1);
+    if (done?.type !== 'done') return;
+    assert.equal(done.usage?.steps, 32);
+  });
+});
+
 describe('CrowdInference hedging', () => {
   it('submits N replicas and uses the first successful result', async () => {
     const submits: string[] = [];

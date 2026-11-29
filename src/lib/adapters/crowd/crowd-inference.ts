@@ -448,14 +448,43 @@ export class CrowdInference implements InferencePort {
     if (signal.aborted) return;
     yield { type: 'meta', meta: extractMeta(result, model) };
 
-    let tokens = 0;
+    let chunks = 0;
     for (const chunk of chunkText(text)) {
       if (signal.aborted) return;
       yield { type: 'token', token: chunk };
-      tokens += 1;
+      chunks += 1;
     }
     if (signal.aborted) return;
-    yield { type: 'done', usage: { steps: clampMaxSteps(request.maxSteps) ?? 64, tokens } };
+    // usage はノードが実際に使った値を優先する。steps は result.steps（forward 回数）、
+    // tokens はノードが生成トークン数を返した場合だけその値。無ければ SSE チャンク数を
+    // 入れるが、これはチャンク数でありノードの step 数ではない。
+    const node =
+      result && typeof result === 'object' && !Array.isArray(result)
+        ? (result as Record<string, unknown>)
+        : undefined;
+    const nodeSteps =
+      typeof node?.steps === 'number' && Number.isFinite(node.steps)
+        ? Math.max(0, Math.floor(node.steps))
+        : undefined;
+    const reportedTokens = [
+      node?.tokenCount,
+      node?.tokensGenerated,
+      node?.generatedTokens,
+      node?.newTokens,
+    ].find((value): value is number => typeof value === 'number' && Number.isFinite(value));
+    const generatedTokens =
+      reportedTokens !== undefined
+        ? Math.max(0, Math.floor(reportedTokens))
+        : Array.isArray(node?.tokens) && node.tokens.every((token) => typeof token === 'string')
+          ? node.tokens.length
+          : chunks;
+    yield {
+      type: 'done',
+      usage: {
+        steps: nodeSteps ?? clampMaxSteps(request.maxSteps) ?? 64,
+        tokens: generatedTokens,
+      },
+    };
   }
 }
 
