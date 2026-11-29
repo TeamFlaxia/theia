@@ -268,6 +268,7 @@ describe('EnsembleInference 8-way fan-out', () => {
   });
 
   it('requires 32 tokenProbs on every delta (SPEC T1)', async () => {
+    // @flaxia/node 0.11.7 が 32 個の tokenProbs を付与する（SPEC T1）。
     // null は tokenProbs 自体が欠けているケース。
     const cases: Array<number[] | null> = [
       null,

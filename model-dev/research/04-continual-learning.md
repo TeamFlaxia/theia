@@ -22,7 +22,7 @@ Theia は**既に学習信号を持っている**が、それを捨てている:
 | `freshness`   | `decay^age`、`maxWeight=4` cap                                         | 固定 decay、勾配なし                |
 | `stability`   | `ConfidenceContext` にフックがあるが常に 1                             | **空フック（最大の未活用余地）**    |
 | `RoundStats`  | received/applied/rejected*/commits/agreement/gateReasons/stopped       | 収集するが誰も読まない              |
-| `tokenProbs`  | `deltaConfidence = min(self, geomean)`                                 | **node が未付与（SPEC T1 未実装）** |
+| `tokenProbs`  | `deltaConfidence = min(self, geomean)`                                 | **node 0.11.7 が 32 確率を付与（SPEC T1 実装済み）** |
 | ECE           | C6 ゲートで定義のみ                                                    | 実計測なし                          |
 
 **自己教師の構造**: 正解ラベルは外部 judge ではなく **host 自身の commit 決定**。
@@ -92,7 +92,7 @@ Theia に持つのは**再生可能性**であって最適性保証ではない�
 
 ### P0 — 信号の実体化（最初の一手）
 
-1. **T1**: node が `tokenProbs` を付与（`friedflaxia/theia.ts:454-464`）
+1. **T1（完了）**: node 0.11.7 が Theia delta に 32 個の `tokenProbs` / `ops[].tokenProbs` を付与
 2. **reliability store port**: `createEnsemble(..., {reliability})` に注入／書き戻し
    - スコープは `conversationId` または expert 単位の global
    - `__proto__` 安全、`MAX_OBSERVATIONS` 維持、previous snapshot でロールバック
@@ -121,7 +121,7 @@ Theia に持つのは**再生可能性**であって最適性保証ではない�
 ## 6. ゲート / 完了条件
 
 - [ ] 同一 delta 列の再生が学習注入後も一致（T3）
-- [ ] `tokenProbs.length === op token 数`（T1）
+- [x] `tokenProbs.length === op token 数`（T1 — node 0.11.7 と Theia 側テストで検証）
 - [ ] ECE が学習前より悪化しない
 - [ ] canary の commit 生存率が control より改善
 - [ ] 新 adapter pin が旧 pin と即ロールバック可能

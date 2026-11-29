@@ -2,5 +2,5 @@
 /crowd/*
   Cache-Control: public, max-age=31536000, immutable
 
-/crowd/v0.11.6-0/*.wasm
+/crowd/v0.11.7-0/*.wasm
   Content-Type: application/wasm

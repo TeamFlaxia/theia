@@ -26,6 +26,8 @@
 - RQ3 解決: Rust Writer + `make_lora` CLI で実 `qwen3-dllm-lora` GGUF を生成し、
   `model-dev/adapters.json` に実 pin を記録。`validate:adapters -- --verify-download`
   で HF 実ファイルの SHA-256 / サイズ照合（G0 相当）が通る。
+- T1 解決: vendored `@flaxia/node` 0.11.7 が Theia delta に 32 個の
+  `tokenProbs` を付与し、Theia 側の SPEC T1 テストで検証済み。
 - 未解決: **学習済み** adapter 重み（公開 pin はゼロ重みの no-op で base 出力を
   保持するため品質主張不可）、実ノード E2E、中央バイパス。よって go ではない。
 
