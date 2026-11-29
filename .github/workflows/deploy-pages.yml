@@ -95,6 +95,9 @@ jobs:
           printf '%s' '1' | npx wrangler pages secret put THEIA_ENSEMBLE_SEND_EXPERT --project-name theia
           printf '%s' 'e0,e1,e2,e3,e4,e5,e6,e7' | npx wrangler pages secret put THEIA_ENSEMBLE_EXPERTS --project-name theia
           printf '%s' '64' | npx wrangler pages secret put THEIA_ENSEMBLE_MAX_ROUNDS --project-name theia
+          # All 8 nodes must finish queueing + model load before the first inference
+          # token; the default 30s first-event budget was too short for the ensemble.
+          printf '%s' '120000' | npx wrangler pages secret put THEIA_ENSEMBLE_FIRST_EVENT_MS --project-name theia
           echo "crowd_runtime_configured"
 
       - name: Deploy to Cloudflare Pages
