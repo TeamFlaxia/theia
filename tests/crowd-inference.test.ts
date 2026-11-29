@@ -35,6 +35,27 @@ async function collect(
   return events;
 }
 
+describe('CrowdInference first-event budget', () => {
+  it('uses the long production default when no first-event budget is configured', () => {
+    const fallback = new CrowdInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'secret',
+      timeoutMs: 600_000,
+    }) as unknown as { firstEventTimeoutMs: number };
+    assert.equal(fallback.firstEventTimeoutMs, 300_000);
+  });
+
+  it('honors an explicitly configured first-event budget', () => {
+    const configured = new CrowdInference({
+      baseUrl: 'https://crowd.example.com',
+      apiKey: 'secret',
+      timeoutMs: 600_000,
+      firstEventTimeoutMs: 45_000,
+    }) as unknown as { firstEventTimeoutMs: number };
+    assert.equal(configured.firstEventTimeoutMs, 45_000);
+  });
+});
+
 describe('CrowdInference submission', () => {
   it('sends a hardened request: https submit, redirect manual, interactive priority', async () => {
     let seen: RequestInit | undefined;

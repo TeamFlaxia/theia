@@ -34,6 +34,14 @@ export class CrowdUnavailableError extends Error {
 }
 
 const MAX_RESPONSE_BYTES = 128_000;
+
+/**
+ * first-event 予算の既定値。Crowd はキュー待ち + モデルロードで最初の応答まで
+ * 数十秒かかるため、env 未設定時に短い既定値で demo にフォールバックしない。
+ * CD の THEIA_CROWD_FIRST_EVENT_MS (300000) と同じ値を使う。
+ */
+export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 300_000;
+
 const encoder = new TextEncoder();
 
 /**
@@ -146,7 +154,7 @@ export class CrowdInference implements InferencePort {
     this.timeoutMs = positiveOr(options.timeoutMs, 120_000);
     this.firstEventTimeoutMs = Math.min(
       this.timeoutMs,
-      positiveOr(options.firstEventTimeoutMs, 8_000),
+      positiveOr(options.firstEventTimeoutMs, DEFAULT_FIRST_EVENT_TIMEOUT_MS),
     );
     this.replicas = Number.isSafeInteger(options.replicas)
       ? Math.min(4, Math.max(1, options.replicas!))
