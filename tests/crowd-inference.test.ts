@@ -54,8 +54,8 @@ describe('CrowdInference submission', () => {
     const body = JSON.parse(String(seen?.body));
     assert.equal(body.priority, 3);
     assert.equal(body.payload.phase, 'generate');
-    assert.equal(body.payload.steps, 4);
-    assert.equal(body.payload.maxNewTokens, 8);
+    assert.equal(body.payload.steps, 16);
+    assert.equal(body.payload.maxNewTokens, 64);
     assert.equal(body.payload.maxSteps, 16);
     assert.equal(new Headers(seen?.headers).get('authorization'), 'Bearer secret');
   });

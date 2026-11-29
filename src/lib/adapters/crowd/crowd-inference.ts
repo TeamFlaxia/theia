@@ -398,9 +398,9 @@ export class CrowdInference implements InferencePort {
       messages: request.messages,
       model,
       phase: 'generate',
-      // 内部テスト用のアルファ予算。0.6B dLLM wasm ノードに合わせた generation budget。
-      steps: 4,
-      maxNewTokens: 8,
+      // 通常チャット向けの既定の生成予算。first-event 予算内に収まる範囲で文を形成する。
+      steps: 16,
+      maxNewTokens: 64,
       maxSteps: clampMaxSteps(request.maxSteps) ?? 16,
     };
 
