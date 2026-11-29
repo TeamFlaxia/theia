@@ -4,7 +4,7 @@
 
 **go（本格リリース）**: 以下すべてを満たす
 - [x] 実 base + 実 LoRA GGUF が存在し、`THEIA_LORA_ADAPTERS` に実 pin が設定されている
-  （base は `fd3fb197…`、LoRA は `71950bc8…`。LoRA 重みは内部テスト用シード）
+  （base は `fd3fb197…`、LoRA は `148a0139…`。LoRA 重みはゼロの no-op）
 - [ ] 2 ノード以上で 2 expert の delta が同じ canvas version に集まり commit する（E2E ログ）
 - [ ] 同一入力の 2 回再生が一致（T3）
 - [ ] 片 expert 停止でも他 expert で継続（allSettled）
@@ -25,8 +25,8 @@
 - RQ3 解決: Rust Writer + `make_lora` CLI で実 `qwen3-dllm-lora` GGUF を生成し、
   `model-dev/adapters.json` に実 pin を記録。`validate:adapters -- --verify-download`
   で HF 実ファイルの SHA-256 / サイズ照合（G0 相当）が通る。
-- 未解決: **学習済み** adapter 重み（公開 pin は決定的シードで品質主張不可）、
-  実ノード E2E、中央バイパス。よって go ではない。
+- 未解決: **学習済み** adapter 重み（公開 pin はゼロ重みの no-op で base 出力を
+  保持するため品質主張不可）、実ノード E2E、中央バイパス。よって go ではない。
 
 ## 次の意思決定
 

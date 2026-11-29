@@ -28,10 +28,13 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
   [`model-dev/adapters.json`](model-dev/adapters.json) に記録し、
   `npm run validate:base` / `npm run validate:adapters -- --verify-download`
   で実ファイル照合（G0）が通ります。
+  現在の `code` / `math` / `chat` adapter は**ゼロ重みの no-op** で、base の出力を
+  そのまま保持します（学習済み expert ではありません）。
 
 **明示的な制限（未完成 / 未検証）**
-- 公開済み LoRA adapter は **SplitMix64 の決定的シード**であり、学習済みではありません。
-  品質保証は一切ありません。実学習済み adapter への差し替えが必要です。
+- 公開済み LoRA adapter は **ゼロ重みの no-op** であり、学習済みではありません。
+  base の出力をそのまま保持するため、expert 固有の品質向上はありません。
+  実学習済み adapter への差し替えが必要です。
 - 認証もレート制限もありません。Public なデプロイはしないでください。
 - メトリクス / ログ / トレース / アラートといった本番向け observability はありません。
 - block / KV cache はなく、長いコンテキストや高スループットの実装はありません。
@@ -48,7 +51,7 @@ Theia のページは、チャット UI そのままに Flaxia Crowd のノー�
 配信されます。
 
 これは Theia Alpha の内部検証用の機能です。公開済み LoRA adapter は
-決定的シードであり学習済みではないため、品質は保証されません。
+ゼロ重みの no-op であり学習済みではないため、品質は保証されません。
 
 ---
 
