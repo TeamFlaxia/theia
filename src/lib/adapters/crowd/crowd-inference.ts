@@ -399,8 +399,9 @@ export class CrowdInference implements InferencePort {
       model,
       phase: 'generate',
       // 通常チャット向けの既定の生成予算。first-event 予算内に収まる範囲で文を形成する。
-      steps: 8,
-      maxNewTokens: 32,
+      // 4 tokens/step（12 steps × 4 = 48 tokens）。
+      steps: 12,
+      maxNewTokens: 48,
       maxSteps: clampMaxSteps(request.maxSteps) ?? 16,
     };
 
@@ -453,7 +454,7 @@ export class CrowdInference implements InferencePort {
       tokens += 1;
     }
     if (signal.aborted) return;
-    yield { type: 'done', usage: { steps: clampMaxSteps(request.maxSteps) ?? 8, tokens } };
+    yield { type: 'done', usage: { steps: clampMaxSteps(request.maxSteps) ?? 12, tokens } };
   }
 }
 
