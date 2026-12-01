@@ -180,6 +180,7 @@ curriculum 4→8→16→32** → dLLM 過期 SFT（2-stream, response-only）。
 | 2026-12 | **native は存在しないものとする。native とブラウザは同一の制約・同一の性能上限（hard cap）。native への退避・native 専用経路・2 トラックを禁止** | ユーザー決定 | — |
 | 2026-12 | zero-shot Qwen3.5-0.8B diffusion を **Q8_0 GGUF** で配信し、Crowd/Theia の base pin を `qwen3.5-0.8b-diffusion` に切替。`qwen3.5-dllm`（因果 GDN + full-attn q gate + partial RoPE + shift）を FriedFlaxia WASM に実装 | Python BF16 と top-1 一致（Q8_0）。Crowd `runTheiaInference` E2E 通過。WASM は ~10s/forward で <5s gate 未達 | — |
 | 2026-12 | BD3LM block=32 の **block-wise bidirectional GDN** を Python 実験で実装・検証。`rev_gate=0` で causal GDN と bit 一致、future-block leakage なし、8GB で学習成立 | `model-dev/qwen35/experiments/bd3lm/`（未配信。配信中 GGUF は因果 GDN） | — |
+| 2026-12 | GDN prefix cache を FriedFlaxia に実装（conv/recurrent state + full-attn KV）。64トークン/2 chunk/4 step で 43.8s → 30.4s | `qwen35-cache.json`。active block はまだ毎 step forward、<5s gate は未達 | — |
 
 ## 5. 現在のブロッカー
 

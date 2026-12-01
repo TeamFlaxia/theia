@@ -43,7 +43,7 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
   実学習済み adapter への差し替えが必要です。
 - 認証もレート制限もありません。Public なデプロイはしないでください。
 - メトリクス / ログ / トレース / アラートといった本番向け observability はありません。
-- block / KV cache はなく、長いコンテキストや高スループットの実装はありません。
+- block / KV cache は限定的です（Qwen3.5 GDN の conv/recurrent prefix は再利用しますが、active block は毎 step forward します）。長いコンテキストや高スループットの実装はまだありません。
 - Qwen3.5 zero-shot 版は **WASM で 1 forward 約10秒**（4トークン/2ステップで約20秒）
   と遅く、Theia の <5秒 gate には未達です。GDN prefix cache と量子化の最適化が必要です。
 - Qwen3.5 zero-shot 版は diffusion SFT 前で、品質・安全性の評価はありません。

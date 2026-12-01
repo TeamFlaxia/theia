@@ -1,0 +1,65 @@
+{
+  "noSession": 43800,
+  "withSession": 30420,
+  "result": {
+    "deltas": [
+      {
+        "id": "theia-d4b018f8-8eae-48db-af49-ee8e2e065005",
+        "expert": "base",
+        "baseVersion": 1,
+        "round": 0,
+        "ops": [
+          {
+            "kind": "replace",
+            "span": [
+              0,
+              64
+            ],
+            "text": "C\nC\n\n\n\n\n Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn\n\n/browse Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn Corbyn",
+            "tokenProbs": [
+              0.08451128751039505,
+              0.12425318360328674,
+              0.021869756281375885,
+              0.6788334250450134,
+              0.2637048065662384,
+              0.07496286928653717,
+              0.04157441109418869,
+              0.02261817455291748,
+              0.026971381157636642,
+              0.02955871820449829,
+              0.030572058632969856,
+              0.03127704933285713,
+              0.032298699021339417,
+              0.033950719982385635,
+              0.035956598818302155,
+              0.037484124302864075,
+              0.03799109160900116,
+              0.03786398470401764,
+              0.03811367228627205,
+              0.03966567665338516,
+              0.042509160935878754,
+              0.0456414520740509,
+              0.04805207625031471,
+              0.049347907304763794,
+              0.04971528798341751,
+              0.049750398844480515,
+              0.049839772284030914,
+              0.04984036460518837,
+              0.04953613132238388,
+              0.049280546605587006,
+              0.04995760694146156,
+              0.05203620344400406
+            ]
+          }
+        ],
+        "confidence": 0.08661853181547485
+      }
+    ],
+    "canvasVersion": 1,
+    "round": 0,
+    "model": "qwen3.5-0.8b-diffusion",
+    "steps": 4,
+    "phase": "denoise",
+    "durationMs": 30420
+  }
+}
