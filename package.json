@@ -3,7 +3,7 @@
   "version": "0.1.0-alpha.2",
   "private": true,
   "type": "module",
-  "description": "Theia — a chat service for Flaxia Crowd's distributed diffusion language models.",
+  "description": "Theia \u2014 a chat service for Flaxia Crowd's distributed diffusion language models.",
   "imports": {
     "#lib/*": "./src/lib/*"
   },
@@ -21,10 +21,11 @@
     "dev:api": "wrangler pages dev dist --port 8788",
     "deploy": "npm run build && wrangler pages deploy dist --project-name theia",
     "serve:node": "node --experimental-strip-types server/node.ts",
-    "offline:train": "node --experimental-strip-types scripts/offline-train.mjs"
+    "offline:train": "node --experimental-strip-types scripts/offline-train.mjs",
+    "validate:qwen35": "node --experimental-strip-types model-dev/qwen35/check.mjs"
   },
   "dependencies": {
-    "@flaxia/node": "file:vendor/flaxia-node-0.11.7.tgz"
+    "@flaxia/node": "file:vendor/flaxia-node-0.11.8.tgz"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.2",
