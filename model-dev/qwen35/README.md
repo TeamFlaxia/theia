@@ -128,14 +128,14 @@ and a BD3LM trainer/sampler for block=32:
   [`artifacts/qwen35-block32.json`](artifacts/qwen35-block32.json).
 - **Parallel decode** (Qwen3.5 only): commit every position with top-1
   confidence >= 0.5 per forward. Block=32 / steps=8 produces
-  **"The capital of France is Paris."** in **18.8 s on the production
-  session path** after four-row integer matmul tiling (41.0 s before the
+  **"The capital of France is Paris."** in **18.7 s on the production
+  session path** after eight-row integer matmul tiling (41.0 s before the
   kernel work; 23.3 s after the integer dot; 84.6 s is the uncached test
   seam). steps=6/4 collapse to a mixed continuation, so the default remains
   8 steps.
 - 65-token block: **6.92 s → 4.27 s** with Q8 x i16 integer dot, then
-  **3.41 s** with four-row activation-load sharing.
-- Cold 32-token forward after four-row tiling: **forward 3.34 s** (FFN 1.56 s,
+  **3.36 s** with eight-row activation-load sharing.
+- Cold 32-token forward after eight-row tiling: **forward 3.34 s** (FFN 1.56 s,
   linear/GDN 1.49 s, full-attn 0.29 s), logits 0.66 s, top-k 0.08 s.
 - Quantization parity: **76 positions, top-1 100%, top-5 5.00/5**, mean
   confidence delta 0.0000 vs the scalar f32 path.
