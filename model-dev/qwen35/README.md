@@ -128,18 +128,30 @@ and a BD3LM trainer/sampler for block=32:
   [`artifacts/qwen35-block32.json`](artifacts/qwen35-block32.json).
 - **Parallel decode** (Qwen3.5 only): commit every position with top-1
   confidence >= 0.5 per forward. Block=32 / steps=8 produces
-  **"The capital of France is Paris."** in **18.7 s on the production
-  session path** after eight-row integer matmul tiling (41.0 s before the
-  kernel work; 23.3 s after the integer dot; 84.6 s is the uncached test
-  seam). steps=6/4 collapse to a mixed continuation, so the default remains
-  8 steps.
+  **"The capital of France is Paris."** in **18.3 s on the production
+  session path** after eight-row tiling, a SIMD SiLU and an f32x4 dot flush
+  (41.0 s before the kernel work; 23.3 s after the integer dot; 84.6 s is the
+  uncached test seam). steps=6/4 collapse to a mixed continuation, so the
+  default remains 8 steps.
 - 65-token block: **6.92 s → 4.27 s** with Q8 x i16 integer dot, then
-  **3.36 s** with eight-row activation-load sharing.
-- Cold 32-token forward after eight-row tiling: **forward 3.34 s** (FFN 1.56 s,
-  linear/GDN 1.49 s, full-attn 0.29 s), logits 0.66 s, top-k 0.08 s.
+  **3.36 s** with eight-row activation-load sharing, then **3.17 s** with the
+  SIMD SiLU, a 4096-row logits chunk and the f32x4 dot flush.
+- Cold 32-token forward: **forward 3.09 s** (FFN 1.46 s, linear/GDN 1.36 s,
+  full-attn 0.27 s), logits 0.58 s.
+- Measured work per cold forward: **46.95 GMAC** (78 rows x 0.4976 GMAC plus
+  32 x 0.2543 GMAC for the vocabulary projection), i.e. **~14.4 GMAC/s**
+  end-to-end and ~19 GMAC/s inside the matmul. The Q8 kernel needs 4
+  `i32x4.dot_i16x8` plus 3 `i32x4.add` per 32-MAC block, so 7 vector ops bound
+  it at ~20 GMAC/s at 4.4 GHz: the single-thread SIMD path is saturated.
+  Further gains need threads or WebGPU, not more SIMD. Measured variants that
+  lost: 4x4/2x8 f32 tiles, a 16-row tile, chunked GDN, relaxed-simd (Q8 has no
+  gain).
 - Quantization parity: **76 positions, top-1 100%, top-5 5.00/5**, mean
   confidence delta 0.0000 vs the scalar f32 path.
-- Still latency/instruction-bound rather than bandwidth/compute-saturated.
+- Single-thread wasm SIMD is now **compute-saturated** (~19 GMAC/s of a
+  ~20 GMAC/s instruction bound); weight traffic is ~0.25 GB/s, far from the
+  memory limit. The remaining levers are multiple threads (needs
+  SharedArrayBuffer + COOP/COEP) or WebGPU.
 - GDN prefix cache (64 tokens / two 32-token chunks / 4 steps):
   **43.8 s without session → 30.4 s with session** (~30% faster),
   [`artifacts/qwen35-cache.json`](artifacts/qwen35-cache.json).
