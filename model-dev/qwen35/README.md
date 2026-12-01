@@ -126,6 +126,10 @@ and a BD3LM trainer/sampler for block=32:
   [`artifacts/theia-crowd-e2e.json`](artifacts/theia-crowd-e2e.json).
 - Block=32 E2E (32 underscores, 2 steps): **16.99 s**, 32 tokenProbs,
   [`artifacts/qwen35-block32.json`](artifacts/qwen35-block32.json).
+- **Parallel decode** (Qwen3.5 only): commit every position with top-1
+  confidence >= 0.5 per forward. Block=32 / steps=8 produces
+  **"The capital of France is Paris."** in **84.6 s**; steps=4 collapses
+  to a mixed continuation. The default remains 8 steps.
 - GDN prefix cache (64 tokens / two 32-token chunks / 4 steps):
   **43.8 s without session → 30.4 s with session** (~30% faster),
   [`artifacts/qwen35-cache.json`](artifacts/qwen35-cache.json).
