@@ -148,6 +148,10 @@ and a BD3LM trainer/sampler for block=32:
   gain).
 - Quantization parity: **76 positions, top-1 100%, top-5 5.00/5**, mean
   confidence delta 0.0000 vs the scalar f32 path.
+- The forward pass is async and can hand each Q8 projection to a WebGPU
+  backend (`@flaxia/node` 0.11.19). On a real GPU a single denoise step drops
+  from 3.66 s to 2.12 s (forward 3.02 s -> 1.49 s) with top-1 parity, while
+  browsers without WebGPU and the Node worker keep the wasm path.
 - Single-thread wasm SIMD is now **compute-saturated** (~19 GMAC/s of a
   ~20 GMAC/s instruction bound); weight traffic is ~0.25 GB/s, far from the
   memory limit. The remaining levers are multiple threads (needs

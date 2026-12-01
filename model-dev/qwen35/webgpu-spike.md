@@ -49,3 +49,32 @@ Reported iGPU data for the same class of kernel is ~95 GMAC/s (Vega 7), i.e.
 Kernel feasibility is proven and comfortably clears the gate (>=80 GFLOPS on a
 real adapter, exact-enough numerics). The port is justified, but it is an
 async-restructure project rather than a kernel swap.
+
+## Integration result
+
+The forward pass is now async (`crates/friedflaxia-core/src/gpu.rs`): each Q8
+projection is offered to the host backend and falls back to the wasm kernel
+when the backend declines. Only the projection matmuls are offloaded; the logits
+head (`matmul_range`), GDN recurrence, convolution, attention and top-k stay on
+the CPU.
+
+Measured in Chromium (Playwright, headful, `--ignore-gpu-blocklist
+--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=native`) on a real
+NVIDIA adapter, same 814 MB Q8 artifact:
+
+| stage | wasm SIMD | WebGPU | |
+|---|---:|---:|---|
+| forward | 3023 ms | **1488 ms** | 2.03x |
+| - FFN | 1412 ms | **535 ms** | 2.64x |
+| - linear/GDN | 1351 ms | **804 ms** | 1.68x |
+| - full attention | 259 ms | **149 ms** | 1.74x |
+| logits (still wasm) | 565 ms | 556 ms | - |
+| single denoise step | 3660 ms | **2115 ms** | 1.73x |
+
+Correctness: **76 positions, top-1 100%** against the wasm path; top-5
+probabilities agree to ~1e-6. Weight chunking uploads 529 MB of the 814 MB
+artifact (the LM head stays on the CPU) across 7 chunked bindings.
+
+The remaining gap to the kernel rate is per-call launch plus readback latency:
+192 GPU matmuls per forward, each ~0.3 ms of work. Batching the independent
+projections of a layer into one submit is the next lever.
