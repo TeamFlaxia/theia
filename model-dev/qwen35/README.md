@@ -128,13 +128,16 @@ and a BD3LM trainer/sampler for block=32:
   [`artifacts/qwen35-block32.json`](artifacts/qwen35-block32.json).
 - **Parallel decode** (Qwen3.5 only): commit every position with top-1
   confidence >= 0.5 per forward. Block=32 / steps=8 produces
-  **"The capital of France is Paris."** in **37.8 s on the production
-  session path** after the Q8 dequant fix (41.0 s before; 84.6 s is the
-  uncached test seam). steps=6/4 collapse to a mixed continuation, so the
-  default remains 8 steps.
-- One cold 32-token forward: **forward 6.63 s** (FFN 3.32 s / 50%, GDN
-  2.74 s / 41%, full-attn 0.58 s / 9%), logits 1.36 s, top-k 0.12 s.
-  The kernel is latency/instruction-bound: ~0.2 GB/s and ~2.4 GMAC/s.
+  **"The capital of France is Paris."** in **23.3 s on the production
+  session path** after the Q8 x i16 integer dot (41.0 s before the kernel
+  work; 84.6 s is the uncached test seam). steps=6/4 collapse to a mixed
+  continuation, so the default remains 8 steps.
+- 65-token block: **6.92 s → 4.27 s** with Q8 x i16 integer dot.
+- Cold 32-token forward after integer dot: **forward 4.04 s** (FFN 1.89 s /
+  47%, GDN 1.78 s / 44%, full-attn 0.37 s / 9%), logits 0.87 s, top-k 0.09 s.
+- Quantization parity: **76 positions, top-1 100%, top-5 5.00/5**, mean
+  confidence delta 0.0000 vs the scalar f32 path.
+- Still latency/instruction-bound rather than bandwidth/compute-saturated.
 - GDN prefix cache (64 tokens / two 32-token chunks / 4 steps):
   **43.8 s without session → 30.4 s with session** (~30% faster),
   [`artifacts/qwen35-cache.json`](artifacts/qwen35-cache.json).
