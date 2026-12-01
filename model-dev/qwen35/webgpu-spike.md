@@ -78,3 +78,39 @@ artifact (the LM head stays on the CPU) across 7 chunked bindings.
 The remaining gap to the kernel rate is per-call launch plus readback latency:
 192 GPU matmuls per forward, each ~0.3 ms of work. Batching the independent
 projections of a layer into one submit is the next lever.
+
+## Round-trip cost and the 100 tok/s ceiling
+
+Measured in Chromium on a real NVIDIA adapter:
+
+| experiment | time |
+|---|---:|
+| Q8 kernel, 3584x1024x32 (8 back-to-back dispatches) | 0.30 ms |
+| one dispatch + fence, waited to completion | 2.4 ms |
+| one dispatch + mapAsync, 1 KB ... 448 KB | 2.4 ms (flat) |
+| tiny 1-workgroup dispatch + fence | 0.1 ms |
+
+The cost per GPU round trip is a **fixed ~2.4 ms independent of payload**, so
+the number of round trips, not the bytes, dominates. Two consequences:
+
+- Batching the independent projections of a layer (qkv/z/a/b, gate/up) into one
+  submit cut the round trips from 192 to 108 per forward and took the forward
+  from 3.21 s to **1.30 s** with 76/76 top-1 parity.
+- Two further kernel rewrites (32x128 register tile, and a 4-token vec4 tile)
+  measured **196 / 376 GMAC/s** and **376 / 268 GMAC/s**, i.e. the same wall as
+  the shipped 32x32 tile (391 / 254 GMAC/s). With M=32 tokens the output tile
+  is only 114k elements, so larger per-thread tiles starve occupancy (28
+  workgroups vs 112). ~390 GMAC/s is the practical ceiling for this shape on
+  this GPU (about 9% of its FP32 peak, normal for a skinny GEMM).
+
+Work per generated token is fixed by the step count: 8 steps x 24.06 GMAC per
+32-position forward / 32 tokens = **6.02 GMAC/token**. At 391 GMAC/s that is
+**65 tok/s with zero overhead and every non-matmul op free**. Reaching 100
+tok/s therefore needs either ~5 steps or a kernel above 600 GMAC/s; neither is
+available at M=32 on this hardware.
+
+The remaining gap to that ceiling is CPU work: the current forward is 1.30 s, of
+which ~0.26 s is GPU round trips, ~0.12 s GPU compute and ~0.9 s is the wasm
+side (GDN convolution, recurrence, norms, SiLU, attention). Moving those to
+WGSL is the next step; it is what stands between 2 tok/s today and the ~65 tok/s
+matmul bound.
