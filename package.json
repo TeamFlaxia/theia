@@ -25,7 +25,7 @@
     "validate:qwen35": "node --experimental-strip-types model-dev/qwen35/check.mjs"
   },
   "dependencies": {
-    "@flaxia/node": "file:vendor/flaxia-node-0.11.9.tgz"
+    "@flaxia/node": "file:vendor/flaxia-node-0.11.10.tgz"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.2",
