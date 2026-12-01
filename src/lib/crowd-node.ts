@@ -8,7 +8,7 @@
  */
 
 /** 配置済みバンドルのバージョン（vite.config.ts と共有する）。 */
-export const CROWD_NODE_VERSION = '0.11.18';
+export const CROWD_NODE_VERSION = '0.11.19';
 
 /** ノードが接続するオーケストレーター。 */
 export const CROWD_ORCHESTRATOR_URL = 'https://crowd.flaxia.app';
