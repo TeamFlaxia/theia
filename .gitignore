@@ -1,5 +1,6 @@
 node_modules
 dist
+.models
 .svelte-kit
 .wrangler
 .dev.vars
@@ -9,3 +10,6 @@ dist
 *.local
 .DS_Store
 theia-test.log
+__pycache__
+*.pyc
+model-dev/qwen35/experiments/bd3lm/artifacts/*.rev_gates.pt

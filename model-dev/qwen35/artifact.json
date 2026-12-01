@@ -1,0 +1,13 @@
+{
+  "modelId": "qwen3.5-0.8b-diffusion",
+  "repo": "RemydreScarlet/qwen3.5-0.8b-diffusion-GGUF",
+  "revision": "093cbc2dd4bddb4001035e73f7c1d7e016bd0e8e",
+  "file": "qwen35-0.8b-diffusion-q8_0.gguf",
+  "url": "https://huggingface.co/RemydreScarlet/qwen3.5-0.8b-diffusion-GGUF/resolve/093cbc2dd4bddb4001035e73f7c1d7e016bd0e8e/qwen35-0.8b-diffusion-q8_0.gguf",
+  "sha256": "45b1938b10cf0dc00110f2363361d3842910ccdde7bcd4b820b2d6ee0a5717f6",
+  "bytes": 814677120,
+  "quant": "q8_0",
+  "layerTypes": "18 linear_attention + 6 full_attention",
+  "maskTokenId": 248077,
+  "status": "zero-shot experimental"
+}

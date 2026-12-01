@@ -1,0 +1,19 @@
+device=cuda block=8 seq=24
+
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is not installed. This is correct but much slower; install `causal_conv1d` for the optimized kernel.
+[PASS] T1 rev_gate=0 == original causal GDN  (max|d|=0.000e+00)
+[PASS] T2 no future-block leakage in GDN reverse  (max|d| past=0.000e+00)
+[PASS] T3 same-block bidirectional (left tokens see j)  (max|d|=4.286e-01)
+[PASS] T4 forward state carries across blocks (right tokens see j)  (max|d|=6.210e-01)
+[PASS] T4b forward-only left context: block 0 unaffected by last token of block 0  (informational)
+[PASS] T5 batched block reverse == per-block loop  (max|d|=0.000e+00)
+[PASS] T6 block-causal mask == blk(j)<=blk(i) + pad rules  (shape=(20, 20))
+[PASS] T6b 0->0 yes, 0->1 yes (same block)
+[PASS] T6c 1->0 yes (same block bidirectional)
+[PASS] T6d 0->8 no (future block)
+[PASS] T6e 8->0 yes (previous block)
+[PASS] T6f 8->15 no (future block)
+[PASS] T7 full BD3LM model: future block cannot change earlier-block hiddens  (max|d|=0.000e+00)
+[PASS] T8 control: global-MDLM (full bidirectional) model does leak  (max|d|=3.487e-01)
+
+all checks passed

@@ -1,0 +1,66 @@
+{
+  "mode": "mdlm",
+  "model": "Qwen/Qwen3.5-0.8B-Base",
+  "dtype": "float16",
+  "block_size": 32,
+  "seq_len": 192,
+  "steps": 0,
+  "grad_accum": 4,
+  "effective_batch": 4,
+  "lr": 0.0001,
+  "dataset": "roneneldan/TinyStories",
+  "split": "validation",
+  "surgery": {
+    "full_attention_layers": 6,
+    "deltanet_layers": 18,
+    "mask_id": 248077,
+    "fim_pad_id": 248063,
+    "params_b": 0.75241248
+  },
+  "eval_loss_before": 8.654095,
+  "eval_ce_before": 8.649865,
+  "train": [],
+  "peak_gb_allocated": 1.513,
+  "peak_gb_reserved": 1.548,
+  "mean_step_s": null,
+  "min_step_s": null,
+  "total_train_s": 0.0,
+  "eval_loss_after": 8.654095,
+  "eval_loss_delta": 0.0,
+  "eval_ce_after": 8.649865,
+  "rev_gate": {
+    "tensors": 18,
+    "mean_abs": 0.0,
+    "max_abs": 0.0,
+    "frac_nonzero": 0.0
+  },
+  "generation": {
+    "gen_len": 64,
+    "block": 32,
+    "thr": 0.5,
+    "samples": [
+      {
+        "prompt": "Write one sentence about the sea.",
+        "text": "The sea is a vast, dynamic, and often mysterious force that shapes the planet's geography and sustains life.",
+        "seconds": 7.056,
+        "steps": 40,
+        "tokens_per_s": 3.26
+      },
+      {
+        "prompt": "What is the capital of France?",
+        "text": "The capital of France is **Paris**.",
+        "seconds": 2.08,
+        "steps": 12,
+        "tokens_per_s": 3.85
+      },
+      {
+        "prompt": "Explain why the sky is blue in one sentence.",
+        "text": "The sky appears blue because the shorter wavelengths wavelengths of light (blue) scatter more efficiently than longer wavelengths wavelengths (red) by the tiny particles in the atmosphere, a phenomenon known as Rayleigh scattering.",
+        "seconds": 6.826,
+        "steps": 39,
+        "tokens_per_s": 5.86
+      }
+    ]
+  },
+  "generation_peak_gb": 2.921
+}

@@ -1,0 +1,52 @@
+{
+  "id": "qwen3.5-0.8b-diffusion",
+  "status": "zero-shot",
+  "source": {
+    "repo": "RemydreScarlet/qwen3.5-0.8b-diffusion-GGUF",
+    "revision": "093cbc2dd4bddb4001035e73f7c1d7e016bd0e8e"
+  },
+  "conversion": {
+    "architecture": "qwen3.5-dllm",
+    "quant": "q8_0",
+    "tokenizerModel": "qwen3",
+    "attentionKeyLength": 256,
+    "tieWordEmbeddings": true,
+    "partialRotaryDim": 64,
+    "converter": "friedflaxia/tools/convert_qwen35_dllm.py"
+  },
+  "tokens": {
+    "mask": 248077,
+    "imStart": 248045,
+    "imEnd": 248046,
+    "bosPad": 248044
+  },
+  "architecture": {
+    "blockCount": 24,
+    "linearAttentionLayers": 18,
+    "fullAttentionLayers": 6,
+    "headCount": 8,
+    "headCountKv": 2,
+    "headDim": 256,
+    "linearKeyHeads": 16,
+    "linearValueHeads": 16,
+    "linearKeyHeadDim": 128,
+    "linearValueHeadDim": 128,
+    "convKernel": 4,
+    "vocabSize": 248320
+  },
+  "runtime": {
+    "blockSize": 32,
+    "contextTokens": 512,
+    "maxBytes": 850000000
+  },
+  "sizeTarget": {
+    "minBytes": 400000000,
+    "maxBytes": 850000000
+  },
+  "notes": [
+    "zero-shot diffusion: no diffusion SFT yet",
+    "GDN is causal (rev_gate=0); full-attention layers are block-bidirectional",
+    "WASM measured ~9.5 s/forward at 65 tokens; <5 s gate not met",
+    "artifact is Q8_0 because Q4_0 changed one sampled top-1"
+  ]
+}

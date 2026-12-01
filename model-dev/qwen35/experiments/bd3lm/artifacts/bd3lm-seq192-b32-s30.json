@@ -1,0 +1,279 @@
+{
+  "mode": "bd3lm",
+  "model": "Qwen/Qwen3.5-0.8B-Base",
+  "dtype": "float16",
+  "block_size": 32,
+  "seq_len": 192,
+  "steps": 30,
+  "grad_accum": 4,
+  "effective_batch": 4,
+  "lr": 0.0001,
+  "dataset": "roneneldan/TinyStories",
+  "split": "validation",
+  "surgery": {
+    "block_size": 32,
+    "full_attention_layers": 6,
+    "deltanet_layers": 18,
+    "deltanet_reverse": true,
+    "mask_id": 248077,
+    "fim_pad_id": 248063,
+    "params_b": 0.75241248
+  },
+  "eval_loss_before": 8.818153,
+  "eval_ce_before": 8.808151,
+  "train": [
+    {
+      "step": 1,
+      "train_loss": 7.21616,
+      "step_s": 6.463,
+      "elapsed_s": 6.46,
+      "peak_gb": 7.097
+    },
+    {
+      "step": 2,
+      "train_loss": 6.003553,
+      "step_s": 6.412,
+      "elapsed_s": 12.88,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 3,
+      "train_loss": 8.451485,
+      "step_s": 6.407,
+      "elapsed_s": 19.28,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 4,
+      "train_loss": 8.738414,
+      "step_s": 6.371,
+      "elapsed_s": 25.66,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 5,
+      "train_loss": 8.332255,
+      "step_s": 6.405,
+      "elapsed_s": 32.06,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 6,
+      "train_loss": 10.222335,
+      "step_s": 6.408,
+      "elapsed_s": 38.47,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 7,
+      "train_loss": 7.07372,
+      "step_s": 6.404,
+      "elapsed_s": 44.88,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 8,
+      "train_loss": 8.190132,
+      "step_s": 6.434,
+      "elapsed_s": 51.31,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 9,
+      "train_loss": 6.735706,
+      "step_s": 6.453,
+      "elapsed_s": 57.76,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 10,
+      "train_loss": 6.979036,
+      "step_s": 6.385,
+      "elapsed_s": 64.15,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 11,
+      "train_loss": 4.946255,
+      "step_s": 6.371,
+      "elapsed_s": 70.52,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 12,
+      "train_loss": 5.830008,
+      "step_s": 6.392,
+      "elapsed_s": 76.91,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 13,
+      "train_loss": 6.520377,
+      "step_s": 6.402,
+      "elapsed_s": 83.32,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 14,
+      "train_loss": 5.033132,
+      "step_s": 6.386,
+      "elapsed_s": 89.71,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 15,
+      "train_loss": 6.535412,
+      "step_s": 6.481,
+      "elapsed_s": 96.19,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 16,
+      "train_loss": 6.731482,
+      "step_s": 6.411,
+      "elapsed_s": 102.6,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 17,
+      "train_loss": 6.102121,
+      "step_s": 6.389,
+      "elapsed_s": 108.99,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 18,
+      "train_loss": 5.354627,
+      "step_s": 6.396,
+      "elapsed_s": 115.39,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 19,
+      "train_loss": 5.90574,
+      "step_s": 6.38,
+      "elapsed_s": 121.77,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 20,
+      "train_loss": 6.092191,
+      "step_s": 6.395,
+      "elapsed_s": 128.16,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 21,
+      "train_loss": 5.964273,
+      "step_s": 6.418,
+      "elapsed_s": 134.58,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 22,
+      "train_loss": 6.449775,
+      "step_s": 6.403,
+      "elapsed_s": 140.99,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 23,
+      "train_loss": 6.087858,
+      "step_s": 6.377,
+      "elapsed_s": 147.36,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 24,
+      "train_loss": 6.756881,
+      "step_s": 6.449,
+      "elapsed_s": 153.81,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 25,
+      "train_loss": 6.660438,
+      "step_s": 6.39,
+      "elapsed_s": 160.2,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 26,
+      "train_loss": 6.046749,
+      "step_s": 6.354,
+      "elapsed_s": 166.56,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 27,
+      "train_loss": 6.725595,
+      "step_s": 6.431,
+      "elapsed_s": 172.99,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 28,
+      "train_loss": 5.475822,
+      "step_s": 6.455,
+      "elapsed_s": 179.45,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 29,
+      "train_loss": 6.649077,
+      "step_s": 6.42,
+      "elapsed_s": 185.87,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 30,
+      "train_loss": 5.49432,
+      "step_s": 6.421,
+      "elapsed_s": 192.29,
+      "peak_gb": 7.103
+    }
+  ],
+  "peak_gb_allocated": 7.103,
+  "peak_gb_reserved": 7.323,
+  "mean_step_s": 6.407,
+  "min_step_s": 6.354,
+  "total_train_s": 192.29,
+  "eval_loss_after": 6.083254,
+  "eval_loss_delta": -2.734899,
+  "eval_ce_after": 6.070888,
+  "rev_gate": {
+    "tensors": 18,
+    "mean_abs": 0.000328,
+    "max_abs": 0.001933,
+    "frac_nonzero": 1.0
+  },
+  "generation": {
+    "gen_len": 64,
+    "block": 32,
+    "thr": 0.5,
+    "samples": [
+      {
+        "prompt": "Write one sentence about the sea.",
+        "text": "Suddenly she was scared and scared. They had a little girl named Tim was Tim was Tim was she she she was scared and scared. They had a little girl named Tim was Tim was Tim was she she she she was scared and scared. They had a little girl named Tim was Tim was Tim she she she she she",
+        "seconds": 13.936,
+        "steps": 64,
+        "tokens_per_s": 4.59
+      },
+      {
+        "prompt": "What is the capital of France?",
+        "text": "Later she was scared and scared. They had a little girl named Tim was Tim was Tim was she she was scared and scared. They had a little girl named Tim was Tim was Tim was she she she she was scared and scared. They had a little girl named Tim was Tim was Tim she she she she she was",
+        "seconds": 13.733,
+        "steps": 64,
+        "tokens_per_s": 4.66
+      },
+      {
+        "prompt": "Explain why the sky is blue in one sentence.",
+        "text": "Suddenly she was scared and scared. They had a little girl named Tim was Tim was Tim was she she she was scared and scared. They had a little girl named Tim was Tim was Tim she she she had done a little girl was scared and scared. They had a little girl named Tim was Tim was Tim she she",
+        "seconds": 13.792,
+        "steps": 64,
+        "tokens_per_s": 4.64
+      }
+    ]
+  },
+  "generation_peak_gb": 7.103
+}

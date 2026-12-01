@@ -1,0 +1,277 @@
+{
+  "mode": "mdlm",
+  "model": "Qwen/Qwen3.5-0.8B-Base",
+  "dtype": "float16",
+  "block_size": 32,
+  "seq_len": 192,
+  "steps": 30,
+  "grad_accum": 4,
+  "effective_batch": 4,
+  "lr": 0.0001,
+  "dataset": "roneneldan/TinyStories",
+  "split": "validation",
+  "surgery": {
+    "full_attention_layers": 6,
+    "deltanet_layers": 18,
+    "mask_id": 248077,
+    "fim_pad_id": 248063,
+    "params_b": 0.75241248
+  },
+  "eval_loss_before": 8.654095,
+  "eval_ce_before": 8.649865,
+  "train": [
+    {
+      "step": 1,
+      "train_loss": 8.728115,
+      "step_s": 5.083,
+      "elapsed_s": 5.08,
+      "peak_gb": 7.097
+    },
+    {
+      "step": 2,
+      "train_loss": 5.660366,
+      "step_s": 4.962,
+      "elapsed_s": 10.05,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 3,
+      "train_loss": 6.924358,
+      "step_s": 4.989,
+      "elapsed_s": 15.04,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 4,
+      "train_loss": 6.459056,
+      "step_s": 4.928,
+      "elapsed_s": 19.97,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 5,
+      "train_loss": 9.69734,
+      "step_s": 4.945,
+      "elapsed_s": 24.91,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 6,
+      "train_loss": 6.292151,
+      "step_s": 4.907,
+      "elapsed_s": 29.82,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 7,
+      "train_loss": 6.916877,
+      "step_s": 4.941,
+      "elapsed_s": 34.76,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 8,
+      "train_loss": 6.911563,
+      "step_s": 4.965,
+      "elapsed_s": 39.73,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 9,
+      "train_loss": 7.485449,
+      "step_s": 4.981,
+      "elapsed_s": 44.71,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 10,
+      "train_loss": 9.849155,
+      "step_s": 5.019,
+      "elapsed_s": 49.73,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 11,
+      "train_loss": 6.142441,
+      "step_s": 4.942,
+      "elapsed_s": 54.67,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 12,
+      "train_loss": 6.836046,
+      "step_s": 4.901,
+      "elapsed_s": 59.57,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 13,
+      "train_loss": 6.071694,
+      "step_s": 4.946,
+      "elapsed_s": 64.52,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 14,
+      "train_loss": 5.015054,
+      "step_s": 4.889,
+      "elapsed_s": 69.41,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 15,
+      "train_loss": 6.535743,
+      "step_s": 4.949,
+      "elapsed_s": 74.36,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 16,
+      "train_loss": 6.009826,
+      "step_s": 4.941,
+      "elapsed_s": 79.3,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 17,
+      "train_loss": 7.137027,
+      "step_s": 5.036,
+      "elapsed_s": 84.34,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 18,
+      "train_loss": 6.439611,
+      "step_s": 4.97,
+      "elapsed_s": 89.31,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 19,
+      "train_loss": 6.802852,
+      "step_s": 4.932,
+      "elapsed_s": 94.24,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 20,
+      "train_loss": 6.299254,
+      "step_s": 4.945,
+      "elapsed_s": 99.19,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 21,
+      "train_loss": 6.83075,
+      "step_s": 4.98,
+      "elapsed_s": 104.17,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 22,
+      "train_loss": 6.243494,
+      "step_s": 4.994,
+      "elapsed_s": 109.17,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 23,
+      "train_loss": 9.827609,
+      "step_s": 4.942,
+      "elapsed_s": 114.11,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 24,
+      "train_loss": 5.323935,
+      "step_s": 4.925,
+      "elapsed_s": 119.03,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 25,
+      "train_loss": 6.015208,
+      "step_s": 4.914,
+      "elapsed_s": 123.95,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 26,
+      "train_loss": 6.541668,
+      "step_s": 4.997,
+      "elapsed_s": 128.95,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 27,
+      "train_loss": 6.973727,
+      "step_s": 4.967,
+      "elapsed_s": 133.92,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 28,
+      "train_loss": 5.455968,
+      "step_s": 5.896,
+      "elapsed_s": 139.82,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 29,
+      "train_loss": 6.70593,
+      "step_s": 4.929,
+      "elapsed_s": 144.75,
+      "peak_gb": 7.103
+    },
+    {
+      "step": 30,
+      "train_loss": 5.192287,
+      "step_s": 4.961,
+      "elapsed_s": 149.71,
+      "peak_gb": 7.103
+    }
+  ],
+  "peak_gb_allocated": 7.103,
+  "peak_gb_reserved": 7.302,
+  "mean_step_s": 4.986,
+  "min_step_s": 4.889,
+  "total_train_s": 149.71,
+  "eval_loss_after": 6.252602,
+  "eval_loss_delta": -2.401493,
+  "eval_ce_after": 6.239472,
+  "rev_gate": {
+    "tensors": 18,
+    "mean_abs": 0.000332,
+    "max_abs": 0.001757,
+    "frac_nonzero": 1.0
+  },
+  "generation": {
+    "gen_len": 64,
+    "block": 32,
+    "thr": 0.5,
+    "samples": [
+      {
+        "prompt": "Write one sentence about the sea.",
+        "text": "From the beach and the beach. The beach was the beach and the beach was the beach and the beach the the beach the beach and the beach the beach and the the beach the beach and the beach the beach and the the beach the the beach and the beach the the the the the the the beach and the beach the",
+        "seconds": 11.256,
+        "steps": 64,
+        "tokens_per_s": 5.69
+      },
+      {
+        "prompt": "What is the capital of France?",
+        "text": "From the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the",
+        "seconds": 11.176,
+        "steps": 64,
+        "tokens_per_s": 5.73
+      },
+      {
+        "prompt": "Explain why the sky is blue in one sentence.",
+        "text": "From the sky, the sky was the sky and the sky the the sky the the sky the sky the sky the the sky the the sky the the sky the the sky the the sky the the sky the the the the the the the the the the the the the the the the the the the the the the the the",
+        "seconds": 11.223,
+        "steps": 64,
+        "tokens_per_s": 5.7
+      }
+    ]
+  },
+  "generation_peak_gb": 7.103
+}
