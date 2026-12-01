@@ -130,6 +130,18 @@ and a BD3LM trainer/sampler for block=32:
   **43.8 s without session → 30.4 s with session** (~30% faster),
   [`artifacts/qwen35-cache.json`](artifacts/qwen35-cache.json).
   The cache helps across committed blocks; a step still forwards the active block.
+## Quantization comparison (why Q8 is pinned)
+
+| artifact | size | top-1 vs Q8 (163 positions) | top-5 overlap | WASM 32-token/2-step |
+|---|---|---|---|---|
+| Q8_0 | 814.7 MB | baseline | 5/5 | 16.99 s |
+| Q4_0 | 438.7 MB | **79.75%** | 3.88/5 | 15.83 s |
+| Q4_0 + Q8 embed | 565.9 MB | **80.37%** | 3.98/5 | 15.63 s |
+
+Q4 saves ~340 MB but only ~7–8% wall time in WASM and changes one in five
+top-1 positions. Q8 remains the pin. `--embed-quant q8_0` is available for a
+memory-constrained deployment if the 20% divergence is acceptable.
+
 - **Performance caveat**: one WASM forward over a short prompt took about
   10 seconds; 4 tokens / 2 steps took 20.4 seconds. GDN prefix caching
   reduced a 64-token/two-chunk test from 43.8 s to 30.4 s, but Theia's <5 s
