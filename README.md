@@ -11,8 +11,12 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 
 > **`0.1.0-alpha.2` は内部テスト用の alpha です。本番リリースではありません。**
 > 品質・安全性・性能の保証はせず、内部検証とアルゴリズム評価のみを目的とします。
-- **ベース dLLM**: 0.6B base `qwen3-0.6b-diffusion-bd3lm`（Qwen3-0.6B 由来、
-  `qwen3-dllm` / Q4_0、`model-dev/model.json` のピン）。
+- **ベース dLLM**: Qwen3.5-0.8B diffusion `qwen3.5-0.8b-diffusion`
+  （Qwen3.5-0.8B-Base 由来、18 GatedDeltaNet + 6 full-attention、
+  `qwen3.5-dllm` / Q8_0、814 MB）。Crowd の実 pin は
+  `flaxia-crowd` の `model-manifest.json`（`models.dllm`）にあり、
+  `RemydreScarlet/qwen3.5-0.8b-diffusion-GGUF` の immutable revision
+  `093cbc2d…` を参照します。**diffusion SFT 前のゼロショット版**です。
 - **既定は demo engine**: UI・ストリーミングを動かすデモ生成が既定で、
   起動時に base の実推論は行いません。Crowd は
   `THEIA_INFERENCE_MODE=crowd` の opt-in で、**demo への自動切り替えはありません**。
@@ -22,8 +26,9 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
   expert の payload 送信は `THEIA_ENSEMBLE_SEND_EXPERT=1` で有効化します。
   LoRA adapter は**内部テスト用の成果物**であり、Crowd 側の T5（adapter pin と
   `theia-expert-*` capability の配布）が必要です。
-- **実 pin あり**: base は `RemydreScarlet/qwen3-0.6b-diffusion-bd3lm-GGUF`
-  （`fd3fb197…`、Q4_0、342 MB）、`code` / `math` / `chat` は
+- **旧 0.6B pin**: `RemydreScarlet/qwen3-0.6b-diffusion-bd3lm-GGUF`
+  （`fd3fb197…`、Q4_0、342 MB）は `model-dev/` の検証用に残しています。
+  `code` / `math` / `chat` は
   `RemydreScarlet/theia-lora-adapters` の immutable revision で公開しました。
   SHA-256 / サイズは [`model-dev/artifact.json`](model-dev/artifact.json) と
   [`model-dev/adapters.json`](model-dev/adapters.json) に記録し、
@@ -39,7 +44,9 @@ Theia は、小さな拡散言語モデル（dLLM）を複数の Crowd ノード
 - 認証もレート制限もありません。Public なデプロイはしないでください。
 - メトリクス / ログ / トレース / アラートといった本番向け observability はありません。
 - block / KV cache はなく、長いコンテキストや高スループットの実装はありません。
-- 複数 Crowd ノードをまたぐ end-to-end の動作証拠はまだありません。
+- Qwen3.5 zero-shot 版は **WASM で 1 forward 約10秒**（4トークン/2ステップで約20秒）
+  と遅く、Theia の <5秒 gate には未達です。GDN prefix cache と量子化の最適化が必要です。
+- Qwen3.5 zero-shot 版は diffusion SFT 前で、品質・安全性の評価はありません。
 
 リリース / タグ / ロールバック手順は [docs/release.md](docs/release.md) を参照。
 

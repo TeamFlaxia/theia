@@ -136,11 +136,12 @@ Clover（`Diffuspace/Clover-35B-A3B-Preview`）の generation controls を Theia
 `decode: {presenceHits, lowConfidenceFallbacks, eosAt, …}` で「効いたが代替が無かった」を
 観測可能にするのが実装上の肝。
 
-### Phase F — 新 1M ベースモデル／Track B（RQ12）【調査完了・設計段階】
+### Phase F — 新 1M ベースモデル（RQ12）【調査完了・設計段階】
 
-**結論**: ブラウザ WASM（2 GiB / 1 GiB cap）では 1M は**構造的に不可能**。
-新モデルは **native/server 専用**の別実行経路とし、ブラウザ alpha は 0.6B のまま維持する
-（2 トラック）。
+**結論**: 実行環境による差異は設けない。**native もブラウザも同一の制約・同一の性能上限
+（hard cap）**であり、1M は browser でも崩さない。1M 対応は「新アーキ（3:1 ハイブリッド
+GDN/full-attn）+ 1M 対応 base」として扱い、**native/server 専用の別実行経路・2 トラックは
+置かない**。1M の可否は未検証であり、browser での実測で判定する。
 
 | Step | 内容 | ゲート |
 | ---- | ---- | ------ |
@@ -149,7 +150,7 @@ Clover（`Diffuspace/Clover-35B-A3B-Preview`）の generation controls を Theia
 | F3 | GGUF writer / Rust カーネルを **別モジュール**で追加（`qwen3-dllm` を壊さない）: metadata（`linear_*`, `layer_types`, `num_experts`, `partial_rotary_factor`）、tensor（conv / `ssm_a` / expert / router）、Q4_K 系 dequant、GDN recurrence、MoE top-8、partial RoPE | `ModelKind` / `DllmConfig` は既存維持のまま新 variant |
 | F4 | `PrefixCache` を hidden+K/V から **+recurrent state** に拡張、full-attn を chunked/streaming attention 化（`attention_round` の `Vec<f32>` O(n²) 解消） | 1M で KV ≈48–228 GiB の壁を証明・設計で回避 |
 | F5 | Theia `spec.ts` ゲートの新 arch 版（arch / 512 / 1 GiB / 151669 / key_length 128 は全て Qwen3 専用）を新規セットとして作成 | 既存 `validateSpec` は非破壊 |
-| F6 | native/server 実行経路のデプロイ設計（Crowd に載せる場合は 512-context の small 版から段階的、2 GiB/4 GiB heavy gate の再設計が前提） | ブラウザ経路と混線しない |
+| F6 | browser 実行経路のデプロイ設計（1M 対応 base を Crowd ノードとして配る。サイズ上限は browser/native 共通の hard cap として再設計） | native 専用経路を作らない・browser と同一の制約 |
 
 **学習レシピ要点**（詳細は調査報告）: AR pretrain → 32K→128K CPT → sparse/linear 適応
 （dense warm-up 1000 step → sparse 15k step）→ 128K→1M activation → **A2D 変換 + block
@@ -172,17 +173,21 @@ curriculum 4→8→16→32** → dLLM 過期 SFT（2-stream, response-only）。
 | 2026-11 | `CONTEXT_TOKENS=512` は縮小しない | 要件 | — |
 | 2026-11 | 退化出力の原因はエンジンではなく未学習 0.6B | PyTorch parity テストで証明（top-1 8/8…） | — |
 | 2026-11 | SFT データ第 1 候補は `schneewolflabs/Inkling2-compact-thinking-SFT`（MIT, 1,381 件）、次点 `llm-jp/llm-jp-4-thinking-sft-data`。`a-m-team/AM-Thinking-v1-Distilled` はライセンス（研究のみ）で除外 | ライセンス・規模調査 | — |
-| 2026-11 | 1M は **新アーキ（3:1 ハイブリッド）+ native/server 専用**の 2 トラック。ブラウザ alpha は 0.6B 維持 | WASM 2 GiB / 1 GiB cap と KV 48–228 GiB | — |
+| 2026-11 | 1M は **新アーキ（3:1 ハイブリッド）+ 1M 対応 base**として扱う。**native とブラウザは同一の制約・同一の性能上限（hard cap）** | 実行環境による差異を認めない方針 | — |
 | 2026-11 | CED / CSA2 は block-bidirectional と非互換（encoder 固定 KV / 古い top-k 再利用）。KDA/DSA は prefix 側のみ採用可 | アーキ調査 | — |
 | 2026-11 | 3 制御は **マージ後の per-position スコアに一度だけ**適用（expert ごとではなく）。EOS は内部疑似トークンで truncate、wire 非変更 | Clover `sampling_clover_moe.py` 対応付け | — |
 | 2026-11 | confidence threshold は Clover 互換 0.95 を既定にしつつ、実測較正のため `confidenceScale` を用意 | 実測 p≤0.43 / conf=0.155 | — |
+| 2026-12 | **native は存在しないものとする。native とブラウザは同一の制約・同一の性能上限（hard cap）。native への退避・native 専用経路・2 トラックを禁止** | ユーザー決定 | — |
+| 2026-12 | zero-shot Qwen3.5-0.8B diffusion を **Q8_0 GGUF** で配信し、Crowd/Theia の base pin を `qwen3.5-0.8b-diffusion` に切替。`qwen3.5-dllm`（因果 GDN + full-attn q gate + partial RoPE + shift）を FriedFlaxia WASM に実装 | Python BF16 と top-1 一致（Q8_0）。Crowd `runTheiaInference` E2E 通過。WASM は ~10s/forward で <5s gate 未達 | — |
+| 2026-12 | BD3LM block=32 の **block-wise bidirectional GDN** を Python 実験で実装・検証。`rev_gate=0` で causal GDN と bit 一致、future-block leakage なし、8GB で学習成立 | `model-dev/qwen35/experiments/bd3lm/`（未配信。配信中 GGUF は因果 GDN） | — |
 
 ## 5. 現在のブロッカー
 
 1. **SFT 未実施の 0.6B が品質の主因** — ユーザーのデータ選定待ち（Inkling2 最初の提案）。
    parity は証明済みなので、学習済み checkpoint に差し替えるだけで評価可能。
-2. **1M の実行ターゲット未決定** — browser（不可）か native/server か。
-   決まれば Phase F の F3–F6 を着手できる。
+2. **1M の browser 実現性が未検証** — native もブラウザも同一制約・同一性能上限
+   （hard cap）とし、1M は崩さない。≤1B GDN hybrid + 1M のメモリ／速度／カーネルを
+   browser での実測 spike で判定し、その結果で Phase F の F3–F6 に着手する。
 3. **中央バイパス未決定** — RQ6（案 A/B/C/D）。
 
 > このプランは「コードを書く」ためのものではない。

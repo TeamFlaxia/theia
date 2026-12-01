@@ -1,4 +1,8 @@
 /**
+ * Legacy Qwen3-0.6B model-dev spec (SFT pipeline).
+ * The Qwen3.5 zero-shot artifact has its own spec/check in model-dev/qwen35/.
+ */
+/**
  * model-dev の確定仕様（SPEC.md と 1:1）。
  * 実行環境に依存せず、Node / CI のどこでも同じ検証が走る純関数だけを置く。
  */
