@@ -23,7 +23,10 @@ const expect = (condition, message) => {
 
 expect(spec.id === artifact.modelId, 'artifact.modelId must equal spec.id');
 expect(spec.source.repo === artifact.repo, 'artifact.repo must equal spec.source.repo');
-expect(spec.source.revision === artifact.revision, 'artifact.revision must equal spec.source.revision');
+expect(
+  spec.source.revision === artifact.revision,
+  'artifact.revision must equal spec.source.revision',
+);
 expect(spec.conversion.architecture === 'qwen3.5-dllm', 'architecture must be qwen3.5-dllm');
 expect(spec.conversion.quant === artifact.quant, 'quant must match the artifact');
 expect(spec.conversion.attentionKeyLength === 256, 'attentionKeyLength must be 256');
@@ -36,7 +39,10 @@ expect(spec.architecture.fullAttentionLayers === 6, 'full-attention layers must 
 expect(spec.runtime.blockSize === 32, 'blockSize must be 32');
 expect(spec.runtime.contextTokens === 512, 'contextTokens must be 512');
 expect(artifact.bytes <= spec.runtime.maxBytes, 'artifact exceeds runtime.maxBytes');
-expect(artifact.url.includes(`/resolve/${artifact.revision}/${artifact.file}`), 'artifact URL is not immutable');
+expect(
+  artifact.url.includes(`/resolve/${artifact.revision}/${artifact.file}`),
+  'artifact URL is not immutable',
+);
 expect(/^[0-9a-f]{64}$/.test(artifact.sha256), 'sha256 must be 64 lowercase hex');
 if (errors.length) {
   for (const error of errors) console.error(`[qwen35] ${error}`);
@@ -44,7 +50,9 @@ if (errors.length) {
 }
 
 console.log(`[qwen35] spec OK: ${spec.id} (${spec.conversion.quant}, ${artifact.bytes} bytes)`);
-console.log(`[qwen35] tokens mask=${spec.tokens.mask} imStart=${spec.tokens.imStart} imEnd=${spec.tokens.imEnd}`);
+console.log(
+  `[qwen35] tokens mask=${spec.tokens.mask} imStart=${spec.tokens.imStart} imEnd=${spec.tokens.imEnd}`,
+);
 console.log(`[qwen35] layout 24 layers = 18 GDN + 6 full attention, block=32/context=512`);
 
 if (verify) {
