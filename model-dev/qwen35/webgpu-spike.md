@@ -10,18 +10,18 @@ device?
 32-column weight tile into workgroup memory once per 32-token tile, so each
 weight is unpacked once and reused by every token. Activations stay f32 (no
 `shader-f16`, which is missing on Pascal and ~80% of Linux devices), so
-precision is *better* than the production i16 path.
+precision is _better_ than the production i16 path.
 
 Tile: 256 threads, 32 rows x 32 tokens, 1024 shared f32 per operand with a
 `+1` bank-conflict pad, f32 accumulate per thread over 4 rows.
 
 ## Measured (real `blk.0.ffn_*` tensor bytes)
 
-| device | shape | GMAC/s | vs wasm SIMD (19 GMAC/s) |
-|---|---|---:|---:|
-| NVIDIA GTX 1080, Vulkan | 3584x1024x32 (ffn gate/up) | **419** | 22x |
-| NVIDIA GTX 1080, Vulkan | 1024x3584x32 (ffn down) | **313** | 16x |
-| llvmpipe (software), Vulkan | 3584x1024x32 | 2.5 | 0.13x |
+| device                      | shape                      |  GMAC/s | vs wasm SIMD (19 GMAC/s) |
+| --------------------------- | -------------------------- | ------: | -----------------------: |
+| NVIDIA GTX 1080, Vulkan     | 3584x1024x32 (ffn gate/up) | **419** |                      22x |
+| NVIDIA GTX 1080, Vulkan     | 1024x3584x32 (ffn down)    | **313** |                      16x |
+| llvmpipe (software), Vulkan | 3584x1024x32               |     2.5 |                    0.13x |
 
 Numerical check against an f64 CPU dot product: max relative error
 **3.6e-6**. Peak was measured with 16-64 back-to-back dispatches per submit;
@@ -62,14 +62,14 @@ Measured in Chromium (Playwright, headful, `--ignore-gpu-blocklist
 --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=native`) on a real
 NVIDIA adapter, same 814 MB Q8 artifact:
 
-| stage | wasm SIMD | WebGPU | |
-|---|---:|---:|---|
-| forward | 3023 ms | **1488 ms** | 2.03x |
-| - FFN | 1412 ms | **535 ms** | 2.64x |
-| - linear/GDN | 1351 ms | **804 ms** | 1.68x |
-| - full attention | 259 ms | **149 ms** | 1.74x |
-| logits (still wasm) | 565 ms | 556 ms | - |
-| single denoise step | 3660 ms | **2115 ms** | 1.73x |
+| stage               | wasm SIMD |      WebGPU |       |
+| ------------------- | --------: | ----------: | ----- |
+| forward             |   3023 ms | **1488 ms** | 2.03x |
+| - FFN               |   1412 ms |  **535 ms** | 2.64x |
+| - linear/GDN        |   1351 ms |  **804 ms** | 1.68x |
+| - full attention    |    259 ms |  **149 ms** | 1.74x |
+| logits (still wasm) |    565 ms |      556 ms | -     |
+| single denoise step |   3660 ms | **2115 ms** | 1.73x |
 
 Correctness: **76 positions, top-1 100%** against the wasm path; top-5
 probabilities agree to ~1e-6. Weight chunking uploads 529 MB of the 814 MB
@@ -83,16 +83,15 @@ projections of a layer into one submit is the next lever.
 
 Measured in Chromium on a real NVIDIA adapter:
 
-| experiment | time |
-|---|---:|
-| Q8 kernel, 3584x1024x32 (8 back-to-back dispatches) | 0.30 ms |
-| one dispatch + fence, waited to completion | 2.4 ms |
-| one dispatch + mapAsync, 1 KB ... 448 KB | 2.4 ms (flat) |
-| tiny 1-workgroup dispatch + fence | 0.1 ms |
+| experiment                                          |          time |
+| --------------------------------------------------- | ------------: |
+| Q8 kernel, 3584x1024x32 (8 back-to-back dispatches) |       0.30 ms |
+| one dispatch + fence, waited to completion          |        2.4 ms |
+| one dispatch + mapAsync, 1 KB ... 448 KB            | 2.4 ms (flat) |
+| tiny 1-workgroup dispatch + fence                   |        0.1 ms |
 
 The cost per GPU round trip is a **fixed ~2.4 ms independent of payload**, so
 the number of round trips, not the bytes, dominates. Two consequences:
-
 - Batching the independent projections of a layer (qkv/z/a/b, gate/up) into one
   submit cut the round trips from 192 to 108 per forward and took the forward
   from 3.21 s to **1.30 s** with 76/76 top-1 parity.
@@ -119,14 +118,14 @@ matmul bound.
 
 Sub-stage timers on one forward, block 32 vs block 128:
 
-| stage | B=32 | B=128 |
-|---|---:|---:|
-| GDN delta-rule recurrence (wasm) | 189 ms | 431 ms |
-| GDN conv + SiLU (wasm) | 107 ms | 235 ms |
-| GPU round trips (group) | 170 ms | 282 ms |
-| GPU round trips (single) | 373 ms | 603 ms |
-| SiLU / norms | 14 ms | 28 ms |
-| total | 853 ms | 1579 ms |
+| stage                            |   B=32 |   B=128 |
+| -------------------------------- | -----: | ------: |
+| GDN delta-rule recurrence (wasm) | 189 ms |  431 ms |
+| GDN conv + SiLU (wasm)           | 107 ms |  235 ms |
+| GPU round trips (group)          | 170 ms |  282 ms |
+| GPU round trips (single)         | 373 ms |  603 ms |
+| SiLU / norms                     |  14 ms |   28 ms |
+| total                            | 853 ms | 1579 ms |
 
 Both the wasm CPU work and the round trips scale with the block, which is why
 block 64/128 only moved generation from 2.52 to 3.23/3.50 tok/s. The matmul on
@@ -140,11 +139,11 @@ and scales almost linearly with the token count, because the weight block is
 amortised over more tokens:
 
 | tokens | GMAC/s |
-|---:|---:|
-| 32 | 391 |
-| 64 | 783 |
-| 128 | 1503 |
-| 256 | 3268 |
+| -----: | -----: |
+|     32 |    391 |
+|     64 |    783 |
+|    128 |   1503 |
+|    256 |   3268 |
 
 The Q8 kernel matches these numbers exactly, so dequantisation is free and the
 limit is purely the GEMM shape. Since a forward costs about 60-80 ms of matmul
@@ -152,10 +151,10 @@ regardless of M, the cost per generated token is `steps x 80 ms / block`, i.e.
 `640 ms / block` for 8 steps:
 
 | block | tokens per forward | projected tok/s (matmul only) |
-|---:|---:|---:|
-| 32 | 4 | 65 |
-| 64 | 8 | 130 |
-| 128 | 16 | 260 |
+| ----: | -----------------: | ----------------------------: |
+|    32 |                  4 |                            65 |
+|    64 |                  8 |                           130 |
+|   128 |                 16 |                           260 |
 
 The 100 tok/s target is reachable at block >= 64 **provided the CPU work and the
 round trips disappear**. A forward under 10 ms is not reachable on this GPU:
@@ -165,12 +164,12 @@ GMAC/s is already what a dequant-free f32 GEMM achieves at M=32.
 ## Task split
 
 T1. GPU-resident activations: keep `hidden`, `normed`, `qkv`, `z`, `out` in GPU
-    buffers and let the matmul write in place, so a layer stops round-tripping.
-    Removes the 543 ms of waits at block 32.
+buffers and let the matmul write in place, so a layer stops round-tripping.
+Removes the 543 ms of waits at block 32.
 T2. WGSL kernels for RMSNorm, SiLU-mul, residual add, the GDN conv + delta-rule
-    recurrence + gated norm, and attention. Removes the remaining ~400 ms.
+recurrence + gated norm, and attention. Removes the remaining ~400 ms.
 T3. Logits: keep the vocabulary projection on the GPU and return only top-k,
-    avoiding a 31 MB readback at block 128.
+avoiding a 31 MB readback at block 128.
 T4. Raise the production block to 64/128 and re-run the 76-position top-1 gate
-    plus the end-to-end text check (gate unchanged).
+plus the end-to-end text check (gate unchanged).
 T5. Re-measure generation tok/s in the browser.

@@ -23,11 +23,11 @@ Per layer, with per-channel zero-initialised `rev_gate` (`g`):
 out = fwd_scan(h) + g * blockwise_reverse_scan(h)
 ```
 
-* `fwd_scan(h)` = the unmodified causal delta rule (plus causal conv1d) over the
+- `fwd_scan(h)` = the unmodified causal delta rule (plus causal conv1d) over the
   **whole** sequence, so the recurrent state and the 4-wide conv carry across
   block boundaries. This is the "left context", exactly like the causal part of
   the BD3LM mask.
-* `blockwise_reverse_scan(h)` = the same delta rule, applied to each block of
+- `blockwise_reverse_scan(h)` = the same delta rule, applied to each block of
   `block_size` tokens **reversed in time and independently**:
 
   ```python
@@ -39,7 +39,7 @@ out = fwd_scan(h) + g * blockwise_reverse_scan(h)
   Every block starts from a **zero recurrent state at its right edge**, so it can
   only see tokens inside its own block. This is the "right context inside the
   block". No future block can leak in (tested below).
-* `g = 0` at init ⇒ the layer is bit-identical to the original causal Qwen3.5 GDN
+- `g = 0` at init ⇒ the layer is bit-identical to the original causal Qwen3.5 GDN
   (tested). Padding is zero-masked, so partial trailing blocks are neutral.
 
 ### 1.2 BD3LM block-causal mask for the full-attention layers
@@ -51,11 +51,11 @@ bool mask; `is_causal=False`.
 
 ### 1.3 Loss and sampler
 
-* `bd3lm_loss`: `L = E_t E_{x_t}[(1/t)·Σ_{i∈MASK} CE(x0ᵢ|x_t)/n_resp]`, i.e. the
+- `bd3lm_loss`: `L = E_t E_{x_t}[(1/t)·Σ_{i∈MASK} CE(x0ᵢ|x_t)/n_resp]`, i.e. the
   same normalisation as `dqwen.core.masked_diffusion_loss`, so the MDLM and BD3LM
   runs here are directly comparable. `t ~ U(0.05, 1)` per row, masking uniform over
   the response region, optional per-block `t`.
-* `bd3lm_generate`: threshold unmasking one 32-token chunk at a time. Chunk
+- `bd3lm_generate`: threshold unmasking one 32-token chunk at a time. Chunk
   boundaries are on the **absolute** `pos // 32` grid (same grid as training), so
   the first chunk can start mid-block right after the prompt. Prompt + committed
   history are clean; only the current block is noisy.
@@ -99,30 +99,29 @@ Data: `roneneldan/TinyStories`, `validation` split, whole text, 8 fixed eval row
 see identical text). Eval mask is **fixed** (seed 1234, p=0.5) and identical for
 before/after. 30 optimizer steps = 120 examples total.
 
-| run | eval loss (weighted) | eval CE | peak alloc / reserved | mean s/step | train wall |
-|---|---|---|---|---|---|
-| MDLM baseline (global bidir.) | 8.654 → **6.253** | 8.650 → 6.240 | 7.103 / 7.302 GB | 4.99 | 150 s |
-| **BD3LM block=32** | 8.818 → **6.083** | 8.808 → 6.071 | 7.103 / 7.323 GB | 6.41 | 192 s |
-| BD3LM, block mask but **no reverse GDN** (ablation) | 8.818 → **5.822** | 8.808 → 5.828 | 7.103 / 7.212 GB | 3.34 | 100 s |
-
-* `rev_gate` after 30 steps: `mean|g| ≈ 3.3e-4`, `max|g| ≈ 1.9e-3`, all 18 layers
+| run                                                 | eval loss (weighted) | eval CE       | peak alloc / reserved | mean s/step | train wall |
+| --------------------------------------------------- | -------------------- | ------------- | --------------------- | ----------- | ---------- |
+| MDLM baseline (global bidir.)                       | 8.654 → **6.253**    | 8.650 → 6.240 | 7.103 / 7.302 GB      | 4.99        | 150 s      |
+| **BD3LM block=32**                                  | 8.818 → **6.083**    | 8.808 → 6.071 | 7.103 / 7.323 GB      | 6.41        | 192 s      |
+| BD3LM, block mask but **no reverse GDN** (ablation) | 8.818 → **5.822**    | 8.808 → 5.828 | 7.103 / 7.212 GB      | 3.34        | 100 s      |
+- `rev_gate` after 30 steps: `mean|g| ≈ 3.3e-4`, `max|g| ≈ 1.9e-3`, all 18 layers
   non-zero ⇒ the block reverse path is trainable (gradient flows), it is just far
   from converged.
-* Zero-shot (`--steps 0`): MDLM eval loss 8.654, BD3LM 8.818. BD3LM starts slightly
+- Zero-shot (`--steps 0`): MDLM eval loss 8.654, BD3LM 8.818. BD3LM starts slightly
   worse because the block-causal mask removes cross-block right-context that the
   fully bidirectional prototype had.
-* Peak memory is **identical** for MDLM and BD3LM (7.103 GB). The peak is the
+- Peak memory is **identical** for MDLM and BD3LM (7.103 GB). The peak is the
   Adafactor step for the tied 254 M-param embedding (a ~1 GB fp32 temporary), not
   the model forward. The reverse scan only costs time.
-* Generation peak (no training, `gen_len=64`): **2.92 GB** for both modes (model
+- Generation peak (no training, `gen_len=64`): **2.92 GB** for both modes (model
   load + eval alone is 1.51 GB).
 
 ### Longer context (Theia trains at 512)
 
-| run | peak alloc / reserved | s/step |
-|---|---|---|
-| BD3LM seq 512, forward/backward only (no optim step) | 4.553 / 4.746 GB | 16.4 |
-| BD3LM seq 512, **full** 1 optimizer step × 4 micro-batches | 7.097 / 7.294 GB | 16.9 |
+| run                                                        | peak alloc / reserved | s/step |
+| ---------------------------------------------------------- | --------------------- | ------ |
+| BD3LM seq 512, forward/backward only (no optim step)       | 4.553 / 4.746 GB      | 16.4   |
+| BD3LM seq 512, **full** 1 optimizer step × 4 micro-batches | 7.097 / 7.294 GB      | 16.9   |
 
 So block=32 / seq=512 full-parameter training also fits, with ~0.8 GB headroom.
 
@@ -133,11 +132,11 @@ reverse scan adds **3.07 s/step**, versus **1.65 s/step** for the full-sequence
 reverse in the MDLM baseline, i.e. the block-wise reverse is **1.86×** the global
 one. Single real GDN layer (`hidden=1024`, 16 heads, fwd+bwd, batch 1):
 
-| shape | ms |
-|---|---|
-| full sequence, 192 tokens, 1 row | 17.35 |
-| 6 blocks of 32, 6 rows (block reverse) | 29.67 (**1.71×**) |
-| full sequence, 512 tokens, 1 row | 43.68 |
+| shape                                    | ms                |
+| ---------------------------------------- | ----------------- |
+| full sequence, 192 tokens, 1 row         | 17.35             |
+| 6 blocks of 32, 6 rows (block reverse)   | 29.67 (**1.71×**) |
+| full sequence, 512 tokens, 1 row         | 43.68             |
 | 16 blocks of 32, 16 rows (block reverse) | 77.94 (**1.78×**) |
 
 The extra cost comes from re-running all 18 GDN layers with `batch = n_blocks`
@@ -153,10 +152,10 @@ the mask differs.
 
 ### Zero-shot (no diffusion training) — quality is still fine
 
-| prompt | MDLM | BD3LM |
-|---|---|---|
-| Write one sentence about the sea. | "The sea is a vast, dynamic, and often mysterious force that shapes the planet's geography and sustains life." (40 steps, 7.1 s) | "The sea is a vast, dynamic, and often mysterious force that shapes the planet and defines human existence." (40 steps, 8.6 s) |
-| What is the capital of France? | "The capital of France is **Paris**." (12 steps, 2.1 s) | "The capital of France is **Paris**." (12 steps, 2.6 s) |
+| prompt                                       | MDLM                                                                                                                                                                                                | BD3LM                                                                                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Write one sentence about the sea.            | "The sea is a vast, dynamic, and often mysterious force that shapes the planet's geography and sustains life." (40 steps, 7.1 s)                                                                    | "The sea is a vast, dynamic, and often mysterious force that shapes the planet and defines human existence." (40 steps, 8.6 s)                         |
+| What is the capital of France?               | "The capital of France is **Paris**." (12 steps, 2.1 s)                                                                                                                                             | "The capital of France is **Paris**." (12 steps, 2.6 s)                                                                                                |
 | Explain why the sky is blue in one sentence. | "…shorter wavelengths of light (blue) scatter more efficiently than longer wavelengths (red) by the tiny particles in the atmosphere, a phenomenon known as Rayleigh scattering." (39 steps, 6.8 s) | "…shorter wavelengths of light are scattered more efficiently by the Earth's atmosphere, while the longer wavelengths are absorbed…" (39 steps, 8.4 s) |
 
 Generation runs for BD3LM at every block boundary (block-aligned chunking is
@@ -206,14 +205,14 @@ CUDA_VISIBLE_DEVICES=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 
 ## 6. Files
 
-| file | purpose |
-|---|---|
-| `bd3lm_core.py` | block-wise bidirectional GDN patch, block-causal mask, `BlockDiffusionLM`, `bd3lm_loss`, `bd3lm_generate` |
-| `test_blockwise.py` | T1–T8 invariance/equivalence tests |
-| `run.py` | one trainer for `--mode mdlm\|bd3lm` (+ `--no-reverse`, `--bench-only`), writes JSON |
-| `artifacts/*.json` | measured runs (losses, memory, timings, samples, rev-gate stats) |
-| `artifacts/*.rev_gates.pt` | learned per-channel gates (18 × 1024) per run |
-| `artifacts/test_blockwise.log` | correctness test output |
+| file                           | purpose                                                                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `bd3lm_core.py`                | block-wise bidirectional GDN patch, block-causal mask, `BlockDiffusionLM`, `bd3lm_loss`, `bd3lm_generate` |
+| `test_blockwise.py`            | T1–T8 invariance/equivalence tests                                                                        |
+| `run.py`                       | one trainer for `--mode mdlm\|bd3lm` (+ `--no-reverse`, `--bench-only`), writes JSON                      |
+| `artifacts/*.json`             | measured runs (losses, memory, timings, samples, rev-gate stats)                                          |
+| `artifacts/*.rev_gates.pt`     | learned per-channel gates (18 × 1024) per run                                                             |
+| `artifacts/test_blockwise.log` | correctness test output                                                                                   |
 
 ---
 
@@ -227,7 +226,7 @@ CUDA_VISIBLE_DEVICES=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
    implemented here.
 2. **`rev_gate` is barely trained.** After 120 examples `|g| ≈ 3e-4`; the block
    reverse path is a small perturbation, and the ablation without it has a slightly
-   *lower* eval loss. Any claim about the quality benefit of block-wise reverse GDN
+   _lower_ eval loss. Any claim about the quality benefit of block-wise reverse GDN
    needs a real training budget.
 3. **The loss drop is dominated by the mask-embedding warm start**, not by block
    diffusion. One optimizer step at `lr=1e-4` already moves the eval loss

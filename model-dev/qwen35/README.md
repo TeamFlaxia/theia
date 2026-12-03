@@ -25,11 +25,11 @@ yet.
 
 Zero-shot (no diffusion training), `--gen-len 64 --thr 0.5`:
 
-| prompt | output (excerpt) | steps | sec | s/step |
-|---|---|---|---|---|
-| Write one sentence about the sea. | "The sea is a vast, dynamic, and often mysterious force that shapes the planet's geography and sustains life." | 32 | 6.01 | 0.188 |
-| Explain why the sky is blue in one sentence. | "The sky appears blue because the shorter wavelengths of light (blue) scatter more efficiently than longer wavelengths (red) by the tiny particles in the atmosphere, a phenomenon known as Rayleigh scattering." | 46 | 7.99 | 0.174 |
-| What is the capital of France? | "The capital of France is **Paris**." | 15 | 2.60 | 0.173 |
+| prompt                                       | output (excerpt)                                                                                                                                                                                                  | steps | sec  | s/step |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ---- | ------ |
+| Write one sentence about the sea.            | "The sea is a vast, dynamic, and often mysterious force that shapes the planet's geography and sustains life."                                                                                                    | 32    | 6.01 | 0.188  |
+| Explain why the sky is blue in one sentence. | "The sky appears blue because the shorter wavelengths of light (blue) scatter more efficiently than longer wavelengths (red) by the tiny particles in the atmosphere, a phenomenon known as Rayleigh scattering." | 46    | 7.99 | 0.174  |
+| What is the capital of France?               | "The capital of France is **Paris**."                                                                                                                                                                             | 15    | 2.60 | 0.173  |
 
 Peak CUDA memory: **1.56 GB**. Raw JSON:
 [`artifacts/proto-fla.json`](artifacts/proto-fla.json).
@@ -44,11 +44,11 @@ confidence threshold needs (15–61 steps for 64 tokens).
 
 SFT smoke tests (full parameters, Adafactor, seq 192, grad-accum 4):
 
-| data | steps | eval loss before → after | note |
-|---|---|---|---|
-| `roneneldan/TinyStories` | 30 | 9.455 → 5.892 | loss drops, but generation becomes TinyStories-style |
-| `tatsu-lab/alpaca` (whole text) | 50 | 9.185 → 3.859 | echoes the instruction format |
-| `tatsu-lab/alpaca` (response-only, chat template) | 100 | 8.776 → 4.817 | still too little data; sample quality regresses |
+| data                                              | steps | eval loss before → after | note                                                 |
+| ------------------------------------------------- | ----- | ------------------------ | ---------------------------------------------------- |
+| `roneneldan/TinyStories`                          | 30    | 9.455 → 5.892            | loss drops, but generation becomes TinyStories-style |
+| `tatsu-lab/alpaca` (whole text)                   | 50    | 9.185 → 3.859            | echoes the instruction format                        |
+| `tatsu-lab/alpaca` (response-only, chat template) | 100   | 8.776 → 4.817            | still too little data; sample quality regresses      |
 
 Conclusion from the smoke tests: the **full-parameter training path works on
 this PC**, but these tiny datasets are not a usable SFT recipe. The zero-shot
@@ -82,13 +82,13 @@ CUDA_VISIBLE_DEVICES=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 
 ## Files
 
-| file | purpose |
-|---|---|
-| `proto_generate.py` | load Qwen3.5-0.8B-Base, bidirectional surgery, masked-diffusion benchmark |
-| `train_sft.py` | full-parameter Adafactor SFT, response-only option, saves HF + `diffusion_extras.pt` |
-| `dqwen/` | vendored bidirectional/masked-diffusion core from the summerMC Diffusion-Qwen3.5 series (Apache-2.0). See `dqwen/NOTICE.md` |
-| `artifacts/` | measured JSON output (no weights) |
-| `.models/` | local checkpoints (git-ignored) |
+| file                | purpose                                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `proto_generate.py` | load Qwen3.5-0.8B-Base, bidirectional surgery, masked-diffusion benchmark                                                   |
+| `train_sft.py`      | full-parameter Adafactor SFT, response-only option, saves HF + `diffusion_extras.pt`                                        |
+| `dqwen/`            | vendored bidirectional/masked-diffusion core from the summerMC Diffusion-Qwen3.5 series (Apache-2.0). See `dqwen/NOTICE.md` |
+| `artifacts/`        | measured JSON output (no weights)                                                                                           |
+| `.models/`          | local checkpoints (git-ignored)                                                                                             |
 
 ## BD3LM block-diffusion experiment
 
@@ -96,7 +96,6 @@ The deployed zero-shot pin uses **causal GDN + block-causal full attention**
 (`rev_gate = 0`). A separate experiment implements true block-wise
 bidirectional GDN (`out = fwd_scan(h) + rev_gate * blockwise_reverse_scan(h)`)
 and a BD3LM trainer/sampler for block=32:
-
 - `experiments/bd3lm/` (`bd3lm_core.py`, `run.py`, `test_blockwise.py`)
 - 8 invariance tests pass (no future-block leakage, forward state crosses
   blocks, reverse scan inside a block, block-causal mask)
@@ -162,16 +161,15 @@ and a BD3LM trainer/sampler for block=32:
   The cache helps across committed blocks; a step still forwards the active block.
 ## Quantization comparison (why Q8 is pinned)
 
-| artifact | size | top-1 vs Q8 (163 positions) | top-5 overlap | WASM 32-token/2-step |
-|---|---|---|---|---|
-| Q8_0 | 814.7 MB | baseline | 5/5 | 16.99 s |
-| Q4_0 | 438.7 MB | **79.75%** | 3.88/5 | 15.83 s |
-| Q4_0 + Q8 embed | 565.9 MB | **80.37%** | 3.98/5 | 15.63 s |
+| artifact        | size     | top-1 vs Q8 (163 positions) | top-5 overlap | WASM 32-token/2-step |
+| --------------- | -------- | --------------------------- | ------------- | -------------------- |
+| Q8_0            | 814.7 MB | baseline                    | 5/5           | 16.99 s              |
+| Q4_0            | 438.7 MB | **79.75%**                  | 3.88/5        | 15.83 s              |
+| Q4_0 + Q8 embed | 565.9 MB | **80.37%**                  | 3.98/5        | 15.63 s              |
 
 Q4 saves ~340 MB but only ~7–8% wall time in WASM and changes one in five
 top-1 positions. Q8 remains the pin. `--embed-quant q8_0` is available for a
 memory-constrained deployment if the 20% divergence is acceptable.
-
 - **Performance caveat**: one WASM forward over a short prompt took about
   10 seconds; 4 tokens / 2 steps took 20.4 seconds. GDN prefix caching
   reduced a 64-token/two-chunk test from 43.8 s to 30.4 s, but Theia's <5 s
